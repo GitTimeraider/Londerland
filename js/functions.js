@@ -5123,6 +5123,35 @@ function errorPage(error = null, uri = null) {
     window.history.pushState({}, document.title, "./");
   }
 }
+// The page to go back to after logging in comes from the address bar (?return=), so anyone can put a link there.
+// Only http(s) addresses on this site or on a site next to it (same main domain, where the login cookie also
+// works) are followed; javascript: links and other sites are not.
+function safeReturnUrl(url) {
+  try {
+    var target = new URL(url, window.location.href);
+    if (target.protocol !== "http:" && target.protocol !== "https:") {
+      return null;
+    }
+    var here = window.location.hostname.toLowerCase();
+    var there = target.hostname.toLowerCase();
+    if (there === here) {
+      return target.href;
+    }
+    var isIp = function (host) {
+      return /^[0-9.]+$/.test(host) || host.indexOf(":") !== -1;
+    };
+    var labels = here.split(".");
+    if (isIp(here) || isIp(there) || labels.length < 2) {
+      return null;
+    }
+    // main domain: the last two parts, or three for addresses like example.co.uk
+    var keep = labels.length > 2 && labels[labels.length - 2].length <= 3 && labels[labels.length - 1].length === 2 ? 3 : 2;
+    var base = labels.slice(-keep).join(".");
+    return there === base || there.slice(-(base.length + 1)) === "." + base ? target.href : null;
+  } catch (e) {
+    return null;
+  }
+}
 function uriRedirect(uri = null) {
   if (uri) {
     local("set", "uri", uri);
@@ -5131,7 +5160,10 @@ function uriRedirect(uri = null) {
     var redirect = local("get", "uri");
     local("remove", "uri");
     if (redirect !== null) {
-      window.location.href = decodeURIComponent(decodeURI(redirect));
+      var target = safeReturnUrl(decodeURIComponent(decodeURI(redirect)));
+      if (target) {
+        window.location.href = target;
+      }
     }
   }
 }

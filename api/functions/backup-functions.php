@@ -16,6 +16,7 @@ trait BackupFunctions
 
 	public function deleteBackup($filename)
 	{
+		$filename = basename(str_replace('\\', '/', (string)$filename));
 		$ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
 		$path = $this->getLonderlandBackupLocation();
 		$filename = $path . $filename;
@@ -37,9 +38,11 @@ trait BackupFunctions
 
 	public function downloadBackup($filename)
 	{
+		// only a backup file from the backup folder, never another path
+		$filename = basename(str_replace('\\', '/', (string)$filename));
 		$path = $this->getLonderlandBackupLocation();
 		$filename = $path . $filename;
-		if (file_exists($filename)) {
+		if (strtolower(pathinfo($filename, PATHINFO_EXTENSION)) == 'zip' && is_file($filename)) {
 			header('Content-Type: application/zip');
 			header('Content-Disposition: attachment; filename="' . basename($filename) . '"');
 			header('Content-Length: ' . filesize($filename));

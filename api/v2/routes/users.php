@@ -2,7 +2,7 @@
 $app->get('/users', function ($request, $response, $args) {
 	$Londerland = ($request->getAttribute('Londerland')) ?? new Londerland();
 	if ($Londerland->qualifyRequest(1, true)) {
-		$GLOBALS['api']['response']['data'] = $Londerland->getAllUsers();
+		$GLOBALS['api']['response']['data'] = $Londerland->withoutPasswordHashes($Londerland->getAllUsers());
 	}
 	$response->getBody()->write(jsonE($GLOBALS['api']));
 	return $response
@@ -24,7 +24,7 @@ $app->post('/users', function ($request, $response, $args) {
 $app->get('/users/{id}', function ($request, $response, $args) {
 	$Londerland = ($request->getAttribute('Londerland')) ?? new Londerland();
 	if ($Londerland->qualifyRequest(1, true)) {
-		$GLOBALS['api']['response']['data'] = $Londerland->getUserById($args['id']);
+		$GLOBALS['api']['response']['data'] = $Londerland->withoutPasswordHashes($Londerland->getUserById($args['id']));
 	}
 	$response->getBody()->write(jsonE($GLOBALS['api']));
 	return $response
