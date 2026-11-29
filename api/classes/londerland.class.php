@@ -1277,7 +1277,8 @@ class Londerland
 					$allowCommit = false;
 			}
 			if ($allowCommit) {
-				$output[] = str_repeat("\t", $nest + 1) . "'$k' => $item";
+				// names are escaped like values, so a name sent to the API cannot add PHP code to the config file
+				$output[] = str_repeat("\t", $nest + 1) . "'" . str_replace(array('\\', "'"), array('\\\\', "\'"), (string)$k) . "' => $item";
 			}
 		}
 		// Build output
@@ -1974,7 +1975,7 @@ class Londerland
 		$apiKey = ($this->config['londerlandAPI']) ?? null;
 		// Check token or API key
 		// If API key, return 0 for admin
-		if (strlen($requesterToken) == 20 && $requesterToken == $apiKey) {
+		if ($this->isApiKey($requesterToken)) {
 			//DO API CHECK
 			return 0;
 		} elseif (isset($this->user)) {
@@ -1982,6 +1983,13 @@ class Londerland
 		}
 		// All else fails?  return guest id
 		return 999;
+	}
+
+	// The API key (Settings > System Settings > Main > API), compared in constant time and only as text
+	public function isApiKey($token)
+	{
+		$apiKey = ($this->config['londerlandAPI']) ?? null;
+		return is_string($token) && is_string($apiKey) && strlen($token) == 20 && hash_equals($apiKey, $token);
 	}
 
 	public function qualifyRequest($accessLevelNeeded, $api = false)
@@ -3795,6 +3803,14 @@ HTML;
 		$authProxy = false;
 		$addEmailToAuthProxy = true;
 		$bypassTFA = false;
+		// Wrong logins are counted on the server (per account and per address); the browser's own count is not trusted
+		$throttleKeys = $bypassLogin ? [] : $this->throttleKeys('login', $username);
+		if ($throttleKeys && $this->throttleWait($throttleKeys) > 0) {
+			$this->logger->warning('User is locked out (too many wrong logins)');
+			$this->audit('auth.locked_out', (string)$username, null, ['id' => null, 'username' => '']);
+			$this->setAPIResponse('error', 'User is locked out', 403);
+			return false;
+		}
 		// Check Login attempts and kill if over limit
 		if ($loginAttempts > $this->config['loginAttempts'] || isset($_COOKIE['lockout'])) {
 			$this->coookieSeconds('set', 'lockout', $this->config['loginLockout'], $this->config['loginLockout']);
@@ -3901,12 +3917,14 @@ HTML;
 							return false;
 						} elseif ($this->isTFABypassCode($tfaCode)) {
 							if (!$this->useTFABypassCode($result, $tfaCode)) {
+								$this->throttleHit($throttleKeys);
 								$this->logger->warning('Incorrect or expired 2FA bypass code');
 								$this->setAPIResponse('error', 'Wrong or expired bypass code', 422);
 								return false;
 							}
 						} else {
 							if (!$this->verify2FA($TFA[1], $tfaCode, $TFA[0])) {
+								$this->throttleHit($throttleKeys);
 								$this->logger->warning('Incorrect 2FA');
 								$this->audit('auth.2fa_failed', $result['username'], null, ['id' => $result['id'], 'username' => $result['username']]);
 								$this->setAPIResponse('error', 'Wrong 2FA', 422);
@@ -3921,6 +3939,9 @@ HTML;
 				// authentication passed - 1) mark active and update token
 				$createToken = $this->createToken($result['username'], $result['email'], $days);
 				if ($createToken) {
+					$this->throttleClear(array_filter($throttleKeys, function ($key) {
+						return strpos($key, ':user:') !== false;
+					}));
 					$this->logger->info('User has logged in');
 					$this->ssoCheck($result, $password);
 					return ($output) ? array('name' => $this->cookieName, 'token' => (string)$createToken) : true;
@@ -3937,6 +3958,7 @@ HTML;
 		} else {
 			// authentication failed
 			$this->setLoggerChannel('Authentication', $username);
+			$this->throttleHit($throttleKeys);
 			$this->logger->warning('Wrong Password');
 			$this->audit('auth.login_failed', (string)$username, null, ['id' => null, 'username' => '']);
 			if ($loginAttempts >= $this->config['loginAttempts']) {
@@ -4079,7 +4101,18 @@ HTML;
 			$this->setAPIResponse('error', 'Email functionality is not enabled', 422);
 			return false;
 		}
-		$newPassword = $this->randString(10);
+		// A reset replaces the password at once, so it is limited: per address, and 3 per 15 minutes for one e-mail
+		if (!is_string($email)) {
+			$this->setAPIResponse('error', 'Email was not supplied', 422);
+			return false;
+		}
+		$throttleKeys = $this->throttleKeys('recover', $email);
+		if ($this->throttleWait($throttleKeys) > 0) {
+			$this->setAPIResponse('error', 'Too many password resets. Try again later.', 429);
+			return false;
+		}
+		$this->throttleHit($throttleKeys, 3);
+		$newPassword = $this->randString(12, '23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz');
 		$isUser = $this->getUserByEmail($email);
 		if ($isUser) {
 			$this->updateUserPassword($newPassword, $isUser['id']);
@@ -4136,7 +4169,25 @@ HTML;
 			return false;
 		}
 		$this->setLoggerChannel('User Registration');
-		if ($registrationPassword == $this->decrypt($this->config['registrationPassword'])) {
+		if ($this->config['hideRegistration']) {
+			$this->logger->warning('Registration tried while registration is hidden');
+			$this->setAPIResponse('error', 'Registration is turned off', 403);
+			return false;
+		}
+		// Only text is compared: in JSON, true would otherwise count as equal to any password
+		foreach ([$email, $username, $password, $registrationPassword] as $value) {
+			if (!is_string($value)) {
+				$this->setAPIResponse('error', 'Registration data is not valid', 422);
+				return false;
+			}
+		}
+		$throttleKeys = $this->throttleKeys('register');
+		if ($throttleKeys && $this->throttleWait($throttleKeys) > 0) {
+			$this->setAPIResponse('error', 'Too many wrong registration passwords. Try again later.', 429);
+			return false;
+		}
+		$expectedPassword = $this->decrypt($this->config['registrationPassword']);
+		if (is_string($expectedPassword) && $expectedPassword !== '' && hash_equals($expectedPassword, $registrationPassword)) {
 			$this->logger->debug('Registration Password Verified');
 			if ($this->createUser($username, $password, $email)) {
 				$this->logger->info('A User has registered');
@@ -4149,6 +4200,7 @@ HTML;
 				return false;
 			}
 		} else {
+			$this->throttleHit($throttleKeys);
 			$this->logger->warning('Wrong Password');
 			$this->setAPIResponse('error', 'Registration Password was incorrect', 401);
 			return false;
@@ -4496,7 +4548,7 @@ HTML;
 		}
 		// Check token or API key
 		// If API key, return 0 for admin
-		if (strlen($requesterToken) == 20 && $requesterToken == $apiKey) {
+		if ($this->isApiKey($requesterToken)) {
 			//DO API CHECK
 			return true;
 		} elseif ($method == 'POST') {
@@ -5343,6 +5395,24 @@ HTML;
 		return $this->processQueries($response);
 	}
 
+	// For API answers: user rows (one, a list, or a list under "users") without the password hash
+	public function withoutPasswordHashes($data)
+	{
+		if (!is_array($data) && !($data instanceof ArrayAccess)) {
+			return $data;
+		}
+		if (isset($data['password']) && isset($data['username'])) {
+			unset($data['password']);
+			return $data;
+		}
+		foreach ($data as $key => $value) {
+			if (is_array($value) || $value instanceof ArrayAccess) {
+				$data[$key] = $this->withoutPasswordHashes($value);
+			}
+		}
+		return $data;
+	}
+
 	public function validateEmail($email)
 	{
 		return filter_var(trim($email), FILTER_VALIDATE_EMAIL);
@@ -5426,7 +5496,7 @@ HTML;
 			if (($id == $this->user['userID']) && $this->user['groupID'] == 0) {
 				$array['group_id'] = 0;
 			}
-			if (($id == $this->user['userID']) && ($array['group_id'] == 0 && $this->user['groupID'] !== 0)) {
+			if ((int)$array['group_id'] === 0 && (int)$user['group_id'] !== 0 && !$this->qualifyRequest(0)) {
 				$this->setAPIResponse('error', 'Only admins can make others admins', 401);
 				return false;
 			}

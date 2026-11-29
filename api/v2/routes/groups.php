@@ -2,7 +2,7 @@
 $app->get('/groups', function ($request, $response, $args) {
 	$Londerland = ($request->getAttribute('Londerland')) ?? new Londerland();
 	if ($Londerland->qualifyRequest(1, true)) {
-		$GLOBALS['api']['response']['data'] = $Londerland->getAllGroups();
+		$GLOBALS['api']['response']['data'] = $Londerland->withoutPasswordHashes($Londerland->getAllGroups());
 	}
 	$response->getBody()->write(jsonE($GLOBALS['api']));
 	return $response

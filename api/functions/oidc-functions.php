@@ -373,7 +373,9 @@ trait OIDCFunctions
 			return $existingUser;
 		}
 		// Check if user exists by email and linking is enabled
-		if (!empty($email) && $this->config['oidcLinkExistingUsers']) {
+		// An address the provider marks as not verified could be anyone's, so it does not open an existing account
+		$emailVerified = !array_key_exists('email_verified', $userInfo) || filter_var($userInfo['email_verified'], FILTER_VALIDATE_BOOLEAN);
+		if (!empty($email) && $emailVerified && $this->config['oidcLinkExistingUsers']) {
 			$existingUser = $this->getUserByEmail($email);
 			if ($existingUser) {
 				$updates = [];
