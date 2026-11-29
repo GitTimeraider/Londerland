@@ -75,6 +75,12 @@ trait LoginNetworkFunctions
 	 * trusted proxy, and then the right-most address that is not a trusted proxy counts, so a visitor cannot
 	 * pick an allowed address by sending the header themselves.
 	 */
+	public function requestFromTrustedProxy()
+	{
+		$trusted = $this->loginNetworkList('LONDERLAND_TRUSTED_PROXIES');
+		return $trusted && $this->ipInNetworks(trim((string)($_SERVER['REMOTE_ADDR'] ?? '')), $trusted);
+	}
+
 	public function loginClientIP()
 	{
 		$remote = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
@@ -121,5 +127,104 @@ trait LoginNetworkFunctions
 		}
 		$this->setAPIResponse('error', 'Logging in is not allowed from your network (' . $ip . ')', 403);
 		return false;
+	}
+
+	/* ===== limit on wrong logins, kept on the server =====
+	 * The browser used to count its own wrong logins, so a script could simply try passwords without end. Wrong
+	 * passwords and 2FA codes are now counted per account and per address in data/config/login-throttle.json
+	 * (never served by the web server). After "Max Login Attempts" wrong tries the account or address has to wait
+	 * for the "Login Lockout" time (at least one minute).
+	 */
+	private const THROTTLE_WINDOW = 900;
+
+	private function throttleFile()
+	{
+		return dirname($this->userConfigPath) . DIRECTORY_SEPARATOR . 'login-throttle.json';
+	}
+
+	// Runs $change on the stored counters while holding a lock on the file
+	private function throttleUpdate(callable $change)
+	{
+		$handle = @fopen($this->throttleFile(), 'c+');
+		if (!$handle) {
+			return null;
+		}
+		flock($handle, LOCK_EX);
+		$entries = json_decode((string)stream_get_contents($handle), true) ?: [];
+		$now = time();
+		foreach ($entries as $key => $entry) {
+			if (($entry['until'] ?? 0) <= $now && ($entry['first'] ?? 0) <= $now - self::THROTTLE_WINDOW) {
+				unset($entries[$key]);
+			}
+		}
+		$result = $change($entries, $now);
+		ftruncate($handle, 0);
+		rewind($handle);
+		fwrite($handle, json_encode($entries));
+		fflush($handle);
+		flock($handle, LOCK_UN);
+		fclose($handle);
+		@chmod($this->throttleFile(), 0600);
+		return $result;
+	}
+
+	/**
+	 * Counter names for an action ("login", "recover", "register"): one for the visitor's address and, when a name is
+	 * given, one for that account. Behind a proxy that is not in LONDERLAND_TRUSTED_PROXIES every visitor has the
+	 * proxy's address, so the address is then left out (one visitor would lock out everyone).
+	 */
+	public function throttleKeys($action, $username = '')
+	{
+		$keys = [];
+		if (!$this->behindUnknownProxy()) {
+			$keys[] = $action . ':ip:' . sha1($this->userIP());
+		}
+		$username = strtolower(trim((string)$username));
+		if ($username !== '') {
+			$keys[] = $action . ':user:' . sha1($username);
+		}
+		return $keys;
+	}
+
+	// Seconds the visitor still has to wait, 0 when not locked out
+	public function throttleWait(array $keys)
+	{
+		$wait = $this->throttleUpdate(function (&$entries, $now) use ($keys) {
+			$wait = 0;
+			foreach ($keys as $key) {
+				$wait = max($wait, ($entries[$key]['until'] ?? 0) - $now);
+			}
+			return $wait;
+		});
+		return max(0, (int)$wait);
+	}
+
+	// Counts one wrong try; an address may fail four times as often as one account (several people can share it)
+	public function throttleHit(array $keys, $limit = null)
+	{
+		$limit = max(1, (int)($limit ?? $this->config['loginAttempts']));
+		$lock = max(60, (int)ceil(((int)$this->config['loginLockout']) / 1000));
+		$this->throttleUpdate(function (&$entries, $now) use ($keys, $limit, $lock) {
+			foreach ($keys as $key) {
+				$entry = $entries[$key] ?? ['count' => 0, 'first' => $now, 'until' => 0];
+				if ($entry['first'] <= $now - self::THROTTLE_WINDOW) {
+					$entry = ['count' => 0, 'first' => $now, 'until' => 0];
+				}
+				$entry['count']++;
+				if ($entry['count'] >= (strpos($key, ':ip:') !== false ? $limit * 4 : $limit)) {
+					$entry = ['count' => 0, 'first' => $now, 'until' => $now + $lock];
+				}
+				$entries[$key] = $entry;
+			}
+		});
+	}
+
+	public function throttleClear(array $keys)
+	{
+		$this->throttleUpdate(function (&$entries) use ($keys) {
+			foreach ($keys as $key) {
+				unset($entries[$key]);
+			}
+		});
 	}
 }

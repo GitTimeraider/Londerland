@@ -414,6 +414,10 @@ class Achievements extends Londerland
 
 	/* ===================== storage ===================== */
 
+	/**
+	 * Returns [stats, unlocked, exists], or null when the row could not be read. Callers must then stop and save
+	 * nothing: carrying on would write empty counters over the user's real ones.
+	 */
 	private function _achLoad($userId)
 	{
 		$query = [[
@@ -421,27 +425,52 @@ class Achievements extends Londerland
 			'query' => ['SELECT * FROM `ACHIEVEMENTS-users` WHERE `user_id` = ?', (int)$userId]
 		]];
 		$row = $this->processQueries($query);
-		// false = the query failed (no row is null): the table is gone, so create it again
+		// false = the query failed (no row is null): the table may be gone (an older database was restored), or the
+		// database was busy; make sure the table exists and try once more
 		if ($row === false) {
 			$this->_achEnsureTable(true);
 			$row = $this->processQueries($query);
 		}
-		$stats = $row ? json_decode((string)$row['stats'], true) : null;
-		$unlocked = $row ? json_decode((string)$row['unlocked'], true) : null;
-		return [is_array($stats) ? $stats : [], is_array($unlocked) ? $unlocked : []];
+		if ($row === false) {
+			$this->setAPIResponse('error', 'Achievements could not be loaded, please try again', 503);
+			return null;
+		}
+		if (!$row) {
+			return [[], [], false];
+		}
+		$stats = json_decode((string)$row['stats'], true);
+		$unlocked = json_decode((string)$row['unlocked'], true);
+		// A row that cannot be read back must not be replaced by an empty one
+		if (!is_array($stats) || !is_array($unlocked)) {
+			$this->setAPIResponse('error', 'Achievements could not be read', 500);
+			return null;
+		}
+		return [$stats, $unlocked, true];
 	}
 
-	private function _achSave($userId, $stats, $unlocked)
+	/**
+	 * Updates the row in place (an existing row is never deleted, so a request running at the same time can not
+	 * find it missing and start over from nothing). A new user gets a new row; if another request created it
+	 * meanwhile, the insert fails on the primary key and the existing row is kept.
+	 */
+	private function _achSave($userId, $stats, $unlocked, $exists)
 	{
-		$this->processQueries([
-			['function' => 'query', 'query' => ['DELETE FROM `ACHIEVEMENTS-users` WHERE `user_id` = ?', (int)$userId]],
-			['function' => 'query', 'query' => ['INSERT INTO [ACHIEVEMENTS-users]', [
-				'user_id' => (int)$userId,
-				'stats' => json_encode($stats),
-				'unlocked' => json_encode((object)$unlocked),
-				'updated' => gmdate('Y-m-d H:i:s'),
-			]]],
-		]);
+		$statsJson = json_encode($stats, JSON_INVALID_UTF8_SUBSTITUTE);
+		$unlockedJson = json_encode((object)$unlocked, JSON_INVALID_UTF8_SUBSTITUTE);
+		if ($statsJson === false || $unlockedJson === false) {
+			return false;
+		}
+		$values = ['stats' => $statsJson, 'unlocked' => $unlockedJson, 'updated' => gmdate('Y-m-d H:i:s')];
+		if ($exists) {
+			return $this->processQueries([[
+				'function' => 'query',
+				'query' => ['UPDATE [ACHIEVEMENTS-users] SET', $values, 'WHERE `user_id` = ?', (int)$userId]
+			]]) !== false;
+		}
+		return $this->processQueries([[
+			'function' => 'query',
+			'query' => ['INSERT INTO [ACHIEVEMENTS-users]', ['user_id' => (int)$userId] + $values]
+		]]) !== false;
 	}
 
 	/* ===================== tracking ===================== */
@@ -558,7 +587,11 @@ class Achievements extends Londerland
 			return false;
 		}
 		[$day, $hour] = $this->_achLocalTime($data['local'] ?? null);
-		[$stats, $unlocked] = $this->_achLoad($this->_achUserId());
+		$loaded = $this->_achLoad($this->_achUserId());
+		if ($loaded === null) {
+			return false;
+		}
+		[$stats, $unlocked, $exists] = $loaded;
 		$xpOn = $this->_achXpEnabled();
 		if ($xpOn) {
 			$this->_achMigrateXp($stats, $unlocked);
@@ -601,7 +634,7 @@ class Achievements extends Londerland
 			$this->_achCountAiChat($stats);
 		}
 		[$new, $quests, $levelUp] = $this->_achProgress($stats, $unlocked, $levelBefore);
-		$this->_achSave($this->_achUserId(), $stats, $unlocked);
+		$this->_achSave($this->_achUserId(), $stats, $unlocked, $exists);
 		$this->setAPIResponse('success', null, 200, ['unlocked' => $new, 'quests' => $quests, 'levelUp' => $levelUp]);
 		return $new;
 	}
@@ -761,7 +794,11 @@ class Achievements extends Londerland
 
 	public function _achMyStats($local = null)
 	{
-		[$stats, $unlocked] = $this->_achLoad($this->_achUserId());
+		$loaded = $this->_achLoad($this->_achUserId());
+		if ($loaded === null) {
+			return false;
+		}
+		[$stats, $unlocked, $exists] = $loaded;
 		$before = $stats;
 		$xpOn = $this->_achXpEnabled();
 		$this->_achCountAiChat($stats);
@@ -775,7 +812,7 @@ class Achievements extends Londerland
 		// Badges such as Sudoer or Year One can be earned without any new event
 		[$new, $quests, $levelUp] = $this->_achProgress($stats, $unlocked, $this->_achLevel((int)($stats['xp'] ?? 0)));
 		if ($new || $stats !== $before) {
-			$this->_achSave($this->_achUserId(), $stats, $unlocked);
+			$this->_achSave($this->_achUserId(), $stats, $unlocked, $exists);
 		}
 		$all = $this->_achAllStats($stats, $unlocked);
 		$achievements = array_map(function ($definition) use ($all, $unlocked) {

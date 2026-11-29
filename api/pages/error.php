@@ -10,7 +10,9 @@ function get_page_error($Londerland)
 	}
 	$nonRoot = isset($_GET['londerland']);
 	$nonRootPath = ($nonRoot) ? $Londerland->getRootPath() : '';
+	// part of the address, so anyone can put text there: only a number is shown
 	$error = $_GET['vars']['var1'] ?? 404;
+	$error = ctype_digit((string)$error) ? (int)$error : 404;
 	$errorDetails = $Londerland->errorCodes($error);
 	$redirect = $_GET['vars']['var2'] ?? null;
 	if ($redirect) {
@@ -61,7 +63,7 @@ function get_page_error($Londerland)
 			<h1 class="text-danger">' . $error . '</h1>
 			<h2 class="text-uppercase" lang="en">' . $errorDetails['type'] . '</h2>
 			<h3 class="text-uppercase" lang="en">' . $errorDetails['description'] . '</h3>
-			<p class="text-muted my-4">Hey there, ' . $Londerland->user['username'] . ', ' . $Londerland->config['customErrorMessage'] . ' . </p>
+			<p class="text-muted my-4">Hey there, ' . htmlspecialchars((string)($Londerland->user['username'] ?? ''), ENT_QUOTES, 'UTF-8') . ', ' . $Londerland->config['customErrorMessage'] . ' . </p>
 			<a href="' . $nonRootPath . '" class="btn btn-danger rounded-pill mb-5">Back Home</a>
 		</div>
 	</div>
@@ -75,7 +77,7 @@ $.urlParam = function(name){
 		return decodeURI(results[1]) || 0;
 	}
 };
-if ($.urlParam("return") !== null && "' . $Londerland->user['groupID'] . '" === "999") {
+if ($.urlParam("return") !== null && /^https?:\/\//i.test(decodeURIComponent($.urlParam("return"))) && "' . (int)$Londerland->user['groupID'] . '" === "999") {
 	local("set", "uri", $.urlParam("return"));
 }
 function localStorageSupport() {

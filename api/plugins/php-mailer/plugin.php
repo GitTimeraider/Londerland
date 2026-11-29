@@ -80,7 +80,9 @@ class PhpMailer extends Londerland
 				$extra = null;
 				break;
 		}
-		include('misc/emailTemplates/' . $this->config['PHPMAILER-template'] . '.php');
+		// only a template from the templates folder, whatever the setting holds
+		$template = __DIR__ . '/misc/emailTemplates/' . basename((string)$this->config['PHPMAILER-template']) . '.php';
+		include(is_file($template) ? $template : __DIR__ . '/misc/emailTemplates/default.php');
 		return $email;
 	}
 

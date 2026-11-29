@@ -51,18 +51,18 @@ trait NormalFunctions
 	{
 		return sprintf('%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
 			// 32 bits for "time_low"
-			mt_rand(0, 0xffff), mt_rand(0, 0xffff),
+			random_int(0, 0xffff), random_int(0, 0xffff),
 			// 16 bits for "time_mid"
-			mt_rand(0, 0xffff),
+			random_int(0, 0xffff),
 			// 16 bits for "time_hi_and_version",
 			// four most significant bits holds version number 4
-			mt_rand(0, 0x0fff) | 0x4000,
+			random_int(0, 0x0fff) | 0x4000,
 			// 16 bits, 8 bits for "clk_seq_hi_res",
 			// 8 bits for "clk_seq_low",
 			// two most significant bits holds zero and one for variant DCE1.1
-			mt_rand(0, 0x3fff) | 0x8000,
+			random_int(0, 0x3fff) | 0x8000,
 			// 48 bits for "node"
-			mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff)
+			random_int(0, 0xffff), random_int(0, 0xffff), random_int(0, 0xffff)
 		);
 	}
 
@@ -156,7 +156,7 @@ trait NormalFunctions
 		$charactersLength = strlen($characters);
 		$randomString = '';
 		for ($i = 0; $i < $length; $i++) {
-			$randomString .= $characters[rand(0, $charactersLength - 1)];
+			$randomString .= $characters[random_int(0, $charactersLength - 1)];
 		}
 		return $randomString;
 	}
@@ -166,7 +166,7 @@ trait NormalFunctions
 	{
 		$tmp = '';
 		for ($i = 0; $i < $length; $i++) {
-			$tmp .= substr(str_shuffle($chars), 0, 1);
+			$tmp .= $chars[random_int(0, strlen($chars) - 1)];
 		}
 		return $tmp;
 	}
@@ -190,30 +190,28 @@ trait NormalFunctions
 		}
 	}
 
+	/**
+	 * Address of the visitor. Headers such as X-Forwarded-For and Client-IP can be sent by anyone, so they are only
+	 * believed when the request comes from a reverse proxy listed in LONDERLAND_TRUSTED_PROXIES (see loginClientIP()).
+	 */
 	public function userIP()
 	{
-		if (isset($_SERVER['HTTP_CLIENT_IP'])) {
-			$ipaddress = $_SERVER['HTTP_CLIENT_IP'];
-		} elseif (isset($_SERVER['HTTP_X_FORWARDED_FOR'])) {
-			$ipaddress = $_SERVER['HTTP_X_FORWARDED_FOR'];
-		} elseif (isset($_SERVER['HTTP_X_FORWARDED'])) {
-			$ipaddress = $_SERVER['HTTP_X_FORWARDED'];
-		} elseif (isset($_SERVER['HTTP_FORWARDED_FOR'])) {
-			$ipaddress = $_SERVER['HTTP_FORWARDED_FOR'];
-		} elseif (isset($_SERVER['HTTP_FORWARDED'])) {
-			$ipaddress = $_SERVER['HTTP_FORWARDED'];
-		} elseif (isset($_SERVER['REMOTE_ADDR'])) {
-			$ipaddress = $_SERVER['REMOTE_ADDR'];
-		} else {
-			$ipaddress = '127.0.0.1';
+		$ipaddress = $this->loginClientIP();
+		return $ipaddress !== '' ? $ipaddress : '127.0.0.1';
+	}
+
+	/**
+	 * true when the request came through a reverse proxy that is not listed in LONDERLAND_TRUSTED_PROXIES: the address
+	 * that connected is then the proxy, not the visitor, so the visitor cannot be treated as "local".
+	 */
+	public function behindUnknownProxy()
+	{
+		foreach (['HTTP_X_FORWARDED_FOR', 'HTTP_X_REAL_IP', 'HTTP_FORWARDED', 'HTTP_X_FORWARDED', 'HTTP_FORWARDED_FOR', 'HTTP_X_FORWARDED_HOST', 'HTTP_X_FORWARDED_PROTO', 'HTTP_CLIENT_IP', 'HTTP_VIA'] as $header) {
+			if (!empty($_SERVER[$header])) {
+				return !$this->requestFromTrustedProxy();
+			}
 		}
-		if (strpos($ipaddress, ',') !== false) {
-			list($first, $last) = explode(",", $ipaddress);
-			unset($last);
-			return $first;
-		} else {
-			return $ipaddress;
-		}
+		return false;
 	}
 
 	public function serverIP()
@@ -288,13 +286,13 @@ trait NormalFunctions
 				. (empty($days) ? '' : '; expires=' . gmdate('D, d-M-Y H:i:s', time() + (86400 * $days)) . ' GMT')
 				. (empty($path) ? '' : '; path=' . $path)
 				. (empty($Domain) ? '' : '; domain=' . $Domain)
-				. (!$Secure ? '' : '; SameSite=None; Secure')
+				. (!$Secure ? '' : '; SameSite=Lax; Secure')
 				. (!$HTTPOnly ? '' : '; HttpOnly'), false);
 			header('Set-Cookie: ' . rawurlencode($name) . '=' . rawurlencode($value)
 				. (empty($days) ? '' : '; expires=' . gmdate('D, d-M-Y H:i:s', time() + (86400 * $days)) . ' GMT')
 				. (empty($path) ? '' : '; path=' . $path)
 				. (empty($Domain) ? '' : '; domain=' . $DomainTest)
-				. (!$Secure ? '' : '; SameSite=None; Secure')
+				. (!$Secure ? '' : '; SameSite=Lax; Secure')
 				. (!$HTTPOnly ? '' : '; HttpOnly'), false);
 		} elseif ($type == 'delete') {
 			unset($_COOKIE[$name]);
@@ -302,13 +300,13 @@ trait NormalFunctions
 				. (empty($days) ? '' : '; expires=' . gmdate('D, d-M-Y H:i:s', time() - 3600) . ' GMT')
 				. (empty($path) ? '' : '; path=' . $path)
 				. (empty($Domain) ? '' : '; domain=' . $Domain)
-				. (!$Secure ? '' : '; SameSite=None; Secure')
+				. (!$Secure ? '' : '; SameSite=Lax; Secure')
 				. (!$HTTPOnly ? '' : '; HttpOnly'), false);
 			header('Set-Cookie: ' . rawurlencode($name) . '=' . rawurlencode($value)
 				. (empty($days) ? '' : '; expires=' . gmdate('D, d-M-Y H:i:s', time() - 3600) . ' GMT')
 				. (empty($path) ? '' : '; path=' . $path)
 				. (empty($Domain) ? '' : '; domain=' . $DomainTest)
-				. (!$Secure ? '' : '; SameSite=None; Secure')
+				. (!$Secure ? '' : '; SameSite=Lax; Secure')
 				. (!$HTTPOnly ? '' : '; HttpOnly'), false);
 		}
 	}
@@ -337,13 +335,13 @@ trait NormalFunctions
 				. (empty($ms) ? '' : '; expires=' . gmdate('D, d-M-Y H:i:s', time() + ($ms / 1000)) . ' GMT')
 				. (empty($path) ? '' : '; path=' . $path)
 				. (empty($Domain) ? '' : '; domain=' . $Domain)
-				. (!$Secure ? '' : '; SameSite=None; Secure')
+				. (!$Secure ? '' : '; SameSite=Lax; Secure')
 				. (!$HTTPOnly ? '' : '; HttpOnly'), false);
 			header('Set-Cookie: ' . rawurlencode($name) . '=' . rawurlencode($value)
 				. (empty($ms) ? '' : '; expires=' . gmdate('D, d-M-Y H:i:s', time() + ($ms / 1000)) . ' GMT')
 				. (empty($path) ? '' : '; path=' . $path)
 				. (empty($Domain) ? '' : '; domain=' . $DomainTest)
-				. (!$Secure ? '' : '; SameSite=None; Secure')
+				. (!$Secure ? '' : '; SameSite=Lax; Secure')
 				. (!$HTTPOnly ? '' : '; HttpOnly'), false);
 		} elseif ($type == 'delete') {
 			unset($_COOKIE[$name]);
@@ -351,13 +349,13 @@ trait NormalFunctions
 				. (empty($ms) ? '' : '; expires=' . gmdate('D, d-M-Y H:i:s', time() - 3600) . ' GMT')
 				. (empty($path) ? '' : '; path=' . $path)
 				. (empty($Domain) ? '' : '; domain=' . $Domain)
-				. (!$Secure ? '' : '; SameSite=None; Secure')
+				. (!$Secure ? '' : '; SameSite=Lax; Secure')
 				. (!$HTTPOnly ? '' : '; HttpOnly'), false);
 			header('Set-Cookie: ' . rawurlencode($name) . '=' . rawurlencode($value)
 				. (empty($ms) ? '' : '; expires=' . gmdate('D, d-M-Y H:i:s', time() - 3600) . ' GMT')
 				. (empty($path) ? '' : '; path=' . $path)
 				. (empty($Domain) ? '' : '; domain=' . $DomainTest)
-				. (!$Secure ? '' : '; SameSite=None; Secure')
+				. (!$Secure ? '' : '; SameSite=Lax; Secure')
 				. (!$HTTPOnly ? '' : '; HttpOnly'), false);
 		}
 	}
@@ -547,7 +545,13 @@ trait NormalFunctions
 	public function isLocal($checkIP = null)
 	{
 		$isLocal = false;
+		if (!$checkIP && $this->behindUnknownProxy()) {
+			return false;
+		}
 		$userIP = ($checkIP) ? ip2long($checkIP) : ip2long($this->userIP());
+		if ($userIP === false) {
+			return false;
+		}
 		$range = $this->localIPRanges();
 		foreach ($range as $ip) {
 			$low = ip2long($ip['from']);
