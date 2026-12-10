@@ -18,7 +18,7 @@
     "bowser": "^2.15.1",
     "datatables.net": "^3.1.6",
     "datatables.net-bs5": "^3.1.6",
-    "dompurify": "^3.5.0",
+    "dompurify": "^3.5.1",
     "dropzone": "^6.3.5",
     "highlight.js": "^11.12.0",
     "jquery": "^4.1.0",
@@ -37,7 +37,7 @@
     "tabulator-tables": "^6.7.1",
     "tinycolor2": "^1.6.0",
     "tinykeys": "^4.0.1",
-    "tinymce": "^8.11.0",
+    "tinymce": "^8.11.1",
     "tom-select": "^2.7.0",
     "vanilla-lazyload": "^19.1.3"
   },
