@@ -47,11 +47,20 @@ ENV LONDERLAND_PORT=80
 # Time zone for PHP and logs; override with -e TZ=Europe/Amsterdam
 ENV TZ=UTC
 
-# PHP extensions that are not in the base image (zip, ldap, mysqli, mbstring).
+# Day of the build (set by the image workflow). Changing it makes the step below run again instead of coming
+# from the build cache, so every daily or weekly rebuild picks up that day's Debian security updates.
+ARG APT_UPGRADE_DATE=unset
+
+# Debian security updates for the packages in the base image (Apache, OpenSSL, ...). The official PHP image is
+# only rebuilt now and then, and Dependabot only watches its tag (php:8.6.0-apache), not the Debian packages
+# inside it, so a fixed Apache would otherwise not reach this image until the next PHP release.
+# Then the PHP extensions that are not in the base image (zip, ldap, mysqli, mbstring).
 # The official image stopped building mbstring in itself from PHP 8.6; it needs libonig-dev to compile.
 # Build-only packages are removed afterwards.
 RUN set -eux; \
+    echo "Debian updates as of ${APT_UPGRADE_DATE}"; \
     apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends; \
     savedAptMark="$(apt-mark showmanual)"; \
     apt-get install -y --no-install-recommends libzip-dev libldap2-dev libonig-dev; \
     docker-php-ext-configure ldap --with-libdir="lib/$(dpkg-architecture --query DEB_BUILD_MULTIARCH)"; \
