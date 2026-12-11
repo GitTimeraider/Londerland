@@ -69,6 +69,11 @@ jobs:
           done
           exit 1
 
+      # Passed to the build so the Debian security update step runs again each day instead of coming from the cache
+      - name: Date of the build
+        id: date
+        run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
       - id: meta
         uses: docker/metadata-action@v6
         with:
@@ -96,6 +101,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             LONDERLAND_COMMIT=${{ github.sha }}
+            APT_UPGRADE_DATE=${{ steps.date.outputs.today }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -125,6 +131,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             LONDERLAND_COMMIT=${{ github.sha }}
+            APT_UPGRADE_DATE=${{ steps.date.outputs.today }}
           build-contexts: ${{ steps.mirror.outputs.contexts }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -144,5 +151,6 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             LONDERLAND_COMMIT=${{ github.sha }}
+            APT_UPGRADE_DATE=${{ steps.date.outputs.today }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
