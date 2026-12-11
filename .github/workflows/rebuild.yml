@@ -1,0 +1,25 @@
+name: Weekly image rebuild
+
+# Rebuilds the published images (latest from master, develop from develop) once a week, also when no code
+# changed, so they pick up Debian security updates (Apache, OpenSSL, ...) that the base image does not have yet.
+# Dependabot cannot do this: it only updates image tags, not the operating system packages inside an image.
+# GitHub runs scheduled workflows only from the default branch (master), so this starts once it is merged there.
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        branch: [master, develop]
+    steps:
+      - name: Start the image workflow on ${{ matrix.branch }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run docker.yml --repo "$GITHUB_REPOSITORY" --ref "${{ matrix.branch }}"
