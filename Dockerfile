@@ -37,7 +37,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Pinned to an exact PHP release so a security fix ships as soon as its image exists;
 # Dependabot opens a pull request for each new PHP release.
-FROM php:8.6.0-apache
+FROM php:8.6.1-apache
 
 ARG LONDERLAND_COMMIT=unknown
 
@@ -52,7 +52,7 @@ ENV TZ=UTC
 ARG APT_UPGRADE_DATE=unset
 
 # Debian security updates for the packages in the base image (Apache, OpenSSL, ...). The official PHP image is
-# only rebuilt now and then, and Dependabot only watches its tag (php:8.6.0-apache), not the Debian packages
+# only rebuilt now and then, and Dependabot only watches its tag (php:8.6.1-apache), not the Debian packages
 # inside it, so a fixed Apache would otherwise not reach this image until the next PHP release.
 # Then the PHP extensions that are not in the base image (zip, ldap, mysqli, mbstring).
 # The official image stopped building mbstring in itself from PHP 8.6; it needs libonig-dev to compile.
