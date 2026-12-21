@@ -2005,19 +2005,39 @@
 
 	// OmniRoute model IDs start with the provider's short alias (cc/claude-..., cx/gpt-...)
 	const PROVIDER_ALIASES = { cc: 'claude', cx: 'codex', gh: 'github', kr: 'kiro', cu: 'cursor' };
+	// Providers that serve the same family of models: used when the exact provider has no connection in the list
+	const PROVIDER_FAMILIES = [
+		{ test: /claude|opus|sonnet|haiku|anthropic/i, providers: ['claude', 'anthropic'] },
+		{ test: /gpt|codex|chatgpt|openai|(^|\/)o\d/i, providers: ['codex', 'codex-app-server', 'openai'] },
+		{ test: /gemini/i, providers: ['gemini', 'gemini-cli', 'antigravity'] },
+	];
 
 	// The OmniRoute provider behind a model: owned_by from /models, else the prefix of its ID. Null when unknown,
-	// for example for a combo, which may use several providers.
+	// for example for a combo or a model added under Extra Models without a prefix.
 	function modelProvider(model) {
-		const owner = (state.modelOwners || {})[model];
-		if (owner && owner !== 'combo') {
-			return String(owner).toLowerCase();
+		const owner = String((state.modelOwners || {})[model] || '').toLowerCase();
+		if (owner && owner !== 'combo' && owner !== 'system') {
+			return owner;
 		}
 		const prefix = String(model || '').includes('/') ? String(model).split('/')[0].toLowerCase() : '';
-		if (owner === 'combo' || !prefix) {
-			return null;
+		return prefix ? PROVIDER_ALIASES[prefix] || prefix : null;
+	}
+
+	// The usage connections that belong to a model: its own provider, else the providers of its model family
+	function usageForModel(model, connections) {
+		const provider = modelProvider(model);
+		const providerOf = (connection) => String(connection.provider).toLowerCase();
+		if (provider) {
+			const own = connections.filter((connection) => providerOf(connection) === provider);
+			if (own.length) {
+				return { label: provider, list: own };
+			}
 		}
-		return PROVIDER_ALIASES[prefix] || prefix;
+		const family = PROVIDER_FAMILIES.find((entry) => entry.test.test(String(provider || '') + ' ' + String(model || '')));
+		if (family) {
+			return { label: provider || family.providers[0], list: connections.filter((connection) => family.providers.includes(providerOf(connection))) };
+		}
+		return { label: provider, list: provider ? [] : null };
 	}
 
 	async function loadUsage(refresh) {
@@ -2040,20 +2060,23 @@
 		const $list = $panel.find('.aichat-usage-list').empty();
 		const all = state.usage || [];
 		const model = currentModel();
-		const provider = modelProvider(model);
-		const own = provider ? all.filter((connection) => String(connection.provider).toLowerCase() === provider) : all;
+		const match = usageForModel(model, all);
+		const own = match.list || all;
 		const others = all.length - own.length;
 		const connections = state.usageShowAll ? all : own;
-		if (provider && !own.length) {
+		$('<div class="aichat-usage-note mb-2">')
+			.text(t('Selected model') + ': ' + model + (match.label ? ' (' + match.label + ')' : ' (' + t('provider unknown, showing all') + ')'))
+			.appendTo($list);
+		if (match.list && !own.length) {
 			$('<div class="aichat-usage-note mb-2">')
-				.text(t('No usage limits reported for') + ' ' + provider + ' (' + model + '). ' + t('OmniRoute only reports them for subscriptions such as Claude Code or Codex, not for API keys that are paid per use; an admin may also have left this provider out.'))
+				.text(t('No usage limits reported for this provider.') + ' ' + t('OmniRoute only reports them for subscriptions such as Claude Code or Codex, not for API keys that are paid per use; an admin may also have left this provider out.'))
 				.appendTo($list);
 		} else if (!all.length) {
-			$list.html('<div class="aichat-usage-note">' + escapeHtml(t('No connection reports usage limits yet.')) + '</div>');
+			$('<div class="aichat-usage-note">').text(t('No connection reports usage limits yet.')).appendTo($list);
 		}
-		if (provider && others > 0) {
+		if (match.list && others > 0) {
 			$('<button type="button" class="btn btn-link btn-sm p-0 mb-2 aichat-usage-toggle">')
-				.text(state.usageShowAll ? t('Only show') + ' ' + provider : t('Show all providers') + ' (' + all.length + ')')
+				.text(state.usageShowAll ? t('Only show this model\'s provider') : t('Show all providers') + ' (' + all.length + ')')
 				.appendTo($list);
 		}
 		connections.forEach(function (connection) {
