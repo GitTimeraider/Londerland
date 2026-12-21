@@ -75,7 +75,9 @@ $app->get('/plugins/aichat/test/usage', function ($request, $response, $args) {
 		@unlink($AiChat->_aiChatUsageCacheFile());
 		$usage = $AiChat->_aiChatUsage();
 		if ($usage !== false) {
-			$AiChat->setAPIResponse('success', 'OmniRoute answered. Connections with limits: ' . count($usage), 200, $usage);
+			$AiChat->setAPIResponse('success', 'OmniRoute answered. Connections with limits: ' . count(array_filter($usage, function ($item) {
+				return !empty($item['windows']);
+			})) . ' of ' . count($usage) . ' (' . implode(', ', array_unique(array_column($usage, 'provider'))) . ')', 200, $usage);
 		}
 	}
 	return aiChatJsonResponse($response);
@@ -102,6 +104,7 @@ $app->get('/plugins/aichat/models', function ($request, $response, $args) {
 		if ($models !== false) {
 			$GLOBALS['api']['response']['data'] = [
 				'models' => $models['models'],
+				'owners' => (object)$models['owners'],
 				'defaultModel' => trim($AiChat->config['AICHAT-defaultModel']) ?: null,
 				'prefs' => $AiChat->_aiChatGetPrefs(),
 				'webTools' => (bool)$AiChat->config['AICHAT-searchAuto'],
