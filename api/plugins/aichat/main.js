@@ -527,6 +527,7 @@
 			await loadLibraries();
 			const data = (await api('GET', 'models')).data;
 			state.models = data.models;
+			state.modelOwners = data.owners || {};
 			state.defaultModel = data.defaultModel;
 			state.prefs = data.prefs;
 			state.webTools = !!data.webTools;
@@ -2002,45 +2003,83 @@
 		return t('resets in') + ' ' + parts.join(' ');
 	}
 
+	// OmniRoute model IDs start with the provider's short alias (cc/claude-..., cx/gpt-...)
+	const PROVIDER_ALIASES = { cc: 'claude', cx: 'codex', gh: 'github', kr: 'kiro', cu: 'cursor' };
+
+	// The OmniRoute provider behind a model: owned_by from /models, else the prefix of its ID. Null when unknown,
+	// for example for a combo, which may use several providers.
+	function modelProvider(model) {
+		const owner = (state.modelOwners || {})[model];
+		if (owner && owner !== 'combo') {
+			return String(owner).toLowerCase();
+		}
+		const prefix = String(model || '').includes('/') ? String(model).split('/')[0].toLowerCase() : '';
+		if (owner === 'combo' || !prefix) {
+			return null;
+		}
+		return PROVIDER_ALIASES[prefix] || prefix;
+	}
+
 	async function loadUsage(refresh) {
 		const $list = $panel.find('.aichat-usage-list');
 		const $button = $panel.find('.aichat-usage-refresh').prop('disabled', true);
 		$list.html('<div class="aichat-usage-note"><i class="fa fa-spinner fa-spin me-1"></i>' + escapeHtml(t('Loading...')) + '</div>');
 		try {
-			const connections = (await api('GET', 'usage' + (refresh ? '?refresh=1' : ''))).data || [];
-			$list.empty();
-			if (!connections.length) {
-				$list.html('<div class="aichat-usage-note">' + escapeHtml(t('No connection reports usage limits yet.')) + '</div>');
-			}
-			connections.forEach(function (connection) {
-				const $item = $('<div class="aichat-usage-item">');
-				const title = connection.name + (connection.plan ? ' (' + connection.plan + ')' : '');
-				$('<div class="aichat-usage-name">').text(title).attr('title', connection.provider).appendTo($item);
-				if (connection.message) {
-					$('<div class="aichat-usage-note">').text(connection.message).appendTo($item);
-				}
-				connection.windows.forEach(function (limit) {
-					const level = limit.percent >= 90 ? 'high' : limit.percent >= 70 ? 'mid' : 'low';
-					const $row = $('<div class="aichat-usage-row">').appendTo($item);
-					$('<div class="aichat-usage-label">')
-						.append($('<span>').text(limit.label))
-						.append($('<span>').text(Math.round(limit.percent) + '%'))
-						.appendTo($row);
-					$('<div class="aichat-usage-bar">')
-						.append($('<div>').addClass('aichat-usage-fill aichat-usage-' + level).css('width', limit.percent + '%'))
-						.appendTo($row);
-					const reset = timeUntil(limit.resetAt);
-					if (reset) {
-						$('<div class="aichat-usage-reset">').text(reset).appendTo($row);
-					}
-				});
-				$list.append($item);
-			});
+			state.usage = (await api('GET', 'usage' + (refresh ? '?refresh=1' : ''))).data || [];
+			state.usageShowAll = false;
+			renderUsage();
 		} catch (error) {
 			$list.html($('<div class="aichat-usage-note">').text(error.message));
 		} finally {
 			$button.prop('disabled', false);
 		}
+	}
+
+	// Shows the limits of the selected model's provider; the other providers stay one click away
+	function renderUsage() {
+		const $list = $panel.find('.aichat-usage-list').empty();
+		const all = state.usage || [];
+		const model = currentModel();
+		const provider = modelProvider(model);
+		const own = provider ? all.filter((connection) => String(connection.provider).toLowerCase() === provider) : all;
+		const others = all.length - own.length;
+		const connections = state.usageShowAll ? all : own;
+		if (provider && !own.length) {
+			$('<div class="aichat-usage-note mb-2">')
+				.text(t('No usage limits reported for') + ' ' + provider + ' (' + model + '). ' + t('OmniRoute only reports them for subscriptions such as Claude Code or Codex, not for API keys that are paid per use; an admin may also have left this provider out.'))
+				.appendTo($list);
+		} else if (!all.length) {
+			$list.html('<div class="aichat-usage-note">' + escapeHtml(t('No connection reports usage limits yet.')) + '</div>');
+		}
+		if (provider && others > 0) {
+			$('<button type="button" class="btn btn-link btn-sm p-0 mb-2 aichat-usage-toggle">')
+				.text(state.usageShowAll ? t('Only show') + ' ' + provider : t('Show all providers') + ' (' + all.length + ')')
+				.appendTo($list);
+		}
+		connections.forEach(function (connection) {
+			const $item = $('<div class="aichat-usage-item">');
+			const title = connection.name + (connection.plan ? ' (' + connection.plan + ')' : '');
+			$('<div class="aichat-usage-name">').text(title).attr('title', connection.provider).appendTo($item);
+			if (connection.message) {
+				$('<div class="aichat-usage-note">').text(connection.message).appendTo($item);
+			}
+			connection.windows.forEach(function (limit) {
+				const level = limit.percent >= 90 ? 'high' : limit.percent >= 70 ? 'mid' : 'low';
+				const $row = $('<div class="aichat-usage-row">').appendTo($item);
+				$('<div class="aichat-usage-label">')
+					.append($('<span>').text(limit.label))
+					.append($('<span>').text(Math.round(limit.percent) + '%'))
+					.appendTo($row);
+				$('<div class="aichat-usage-bar">')
+					.append($('<div>').addClass('aichat-usage-fill aichat-usage-' + level).css('width', limit.percent + '%'))
+					.appendTo($row);
+				const reset = timeUntil(limit.resetAt);
+				if (reset) {
+					$('<div class="aichat-usage-reset">').text(reset).appendTo($row);
+				}
+			});
+			$list.append($item);
+		});
 	}
 
 	async function saveSettings() {
@@ -2279,6 +2318,10 @@
 			$panel.find('.aichat-settings-overlay').removeClass('show');
 		});
 		$panel.on('click', '.aichat-settings-save', saveSettings);
+		$panel.on('click', '.aichat-usage-toggle', function () {
+			state.usageShowAll = !state.usageShowAll;
+			renderUsage();
+		});
 		$panel.on('click', '.aichat-usage-refresh', function () {
 			loadUsage(true);
 		});
