@@ -662,7 +662,7 @@ class AiChat extends Londerland
 					'label' => 'Providers to Show',
 					'value' => $this->config['AICHAT-usageProviders'],
 					'placeholder' => 'claude',
-					'help' => 'Comma separated OmniRoute provider IDs (for example claude, codex). Leave empty to show every connection that reports limits.'
+					'help' => 'Comma separated OmniRoute provider IDs (for example claude, codex). Leave empty to show every connection. A provider left out here shows no limits when its model is selected in the chat.'
 				),
 				array(
 					'type' => 'button',
@@ -1056,10 +1056,15 @@ class AiChat extends Londerland
 	{
 		[$code, $body, $error] = $this->_aiChatRequest('GET', 'models', null, 20);
 		$models = [];
+		// Provider behind each model (OmniRoute and OpenAI give it as owned_by), so the chat can show that provider's usage limits
+		$owners = [];
 		foreach ($body['data'] ?? ($body['models'] ?? []) as $model) {
 			$id = is_array($model) ? ($model['id'] ?? ($model['name'] ?? null)) : $model;
 			if (is_string($id) && $id !== '') {
 				$models[] = $id;
+				if (is_array($model) && is_string($model['owned_by'] ?? null) && $model['owned_by'] !== '') {
+					$owners[$id] = $model['owned_by'];
+				}
 			}
 		}
 		$models = array_merge($models, $this->_aiChatSplitList($this->config['AICHAT-extraModels']));
@@ -1079,7 +1084,8 @@ class AiChat extends Londerland
 			$this->setAPIResponse('error', $error, 502);
 			return false;
 		}
-		return ['models' => $models, 'warning' => $error];
+		$owners = array_intersect_key($owners, array_flip($models));
+		return ['models' => $models, 'owners' => $owners, 'warning' => $error];
 	}
 
 	private function _aiChatPickModel($requested)
@@ -1232,9 +1238,14 @@ class AiChat extends Londerland
 					];
 				}
 			}
+			// Kept even without limits (for example an OpenAI API key, which is paid per use): the chat then says that
+			// the selected model's provider reports no limits, instead of only showing the other providers
 			$reason = $account['reason'] ?? null;
-			if (!$windows && ($reason === 'not_supported' || $reason === null)) {
-				continue;
+			$message = null;
+			if (!$windows) {
+				$message = $reason === 'not_supported' || $reason === null
+					? 'This provider reports no usage limits'
+					: 'No usage limits available (' . str_replace('_', ' ', (string)$reason) . ')';
 			}
 			// This endpoint gives no connection names; number them per provider instead
 			$perProvider[$provider] = ($perProvider[$provider] ?? 0) + 1;
@@ -1243,7 +1254,7 @@ class AiChat extends Londerland
 				'number' => $perProvider[$provider],
 				'provider' => $provider,
 				'plan' => is_string($account['plan'] ?? null) ? $account['plan'] : null,
-				'message' => $windows ? null : 'No usage limits available (' . str_replace('_', ' ', (string)$reason) . ')',
+				'message' => $message,
 				'fetchedAt' => null,
 				'windows' => $windows,
 			];
