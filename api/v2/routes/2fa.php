@@ -14,7 +14,7 @@ $app->put('/2fa', function ($request, $response, $args) {
 	$Londerland = ($request->getAttribute('Londerland')) ?? new Londerland();
 	if ($Londerland->qualifyRequest(998, true)) {
 		$data = $Londerland->apiData($request);
-		$Londerland->save2FA($data['secret'], $data['type']);
+		$Londerland->save2FA($data['secret'], $data['type'], $data);
 	}
 	$response->getBody()->write(jsonE($GLOBALS['api']));
 	return $response
@@ -34,7 +34,7 @@ $app->post('/2fa/{type}', function ($request, $response, $args) {
 $app->delete('/2fa', function ($request, $response, $args) {
 	$Londerland = ($request->getAttribute('Londerland')) ?? new Londerland();
 	if ($Londerland->qualifyRequest(998, true)) {
-		$Londerland->remove2FA();
+		$Londerland->remove2FA($Londerland->apiData($request));
 	}
 	$response->getBody()->write(jsonE($GLOBALS['api']));
 	return $response

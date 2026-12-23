@@ -82,8 +82,8 @@ RUN set -eux; \
     sed -i 's/<VirtualHost \*:80>/<VirtualHost *:${LONDERLAND_PORT}>/' /etc/apache2/sites-available/000-default.conf; \
     grep -q 'Listen ${LONDERLAND_PORT}' /etc/apache2/ports.conf
 
-COPY docker/php.ini "$PHP_INI_DIR/conf.d/zz-londerland.ini"
-COPY docker/apache-londerland.conf /etc/apache2/conf-enabled/londerland.conf
+COPY --chmod=644 docker/php.ini "$PHP_INI_DIR/conf.d/zz-londerland.ini"
+COPY --chmod=644 docker/apache-londerland.conf /etc/apache2/conf-enabled/londerland.conf
 COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/londerland-entrypoint
 
 WORKDIR /var/www/html

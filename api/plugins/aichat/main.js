@@ -71,7 +71,7 @@
 	}
 
 	function headers(json = true) {
-		const list = { Token: activeInfo.token, formKey: local('g', 'formKey') };
+		const list = { formKey: local('g', 'formKey') };
 		if (json) {
 			list['Content-Type'] = 'application/json';
 		}

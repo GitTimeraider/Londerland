@@ -25,6 +25,8 @@ services:
       - ALL
     ports:
       # <port on your machine>:<port in the container>. Change the left number if 80 is already in use, e.g. "8080:80"
+      # Reverse proxy on this same machine: use "127.0.0.1:80:80", so nobody can go around the proxy. Reverse proxy in
+      # Docker: remove "ports:" and put both containers in one network.
       - "80:80"
     environment:
       # Your timezone (https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)

@@ -2,7 +2,7 @@
 $app->get('/token/me', function ($request, $response, $args) {
 	$Londerland = ($request->getAttribute('Londerland')) ?? new Londerland();
 	if ($Londerland->checkRoute($request)) {
-		$GLOBALS['api']['response']['data'] = $Londerland->user;
+		$GLOBALS['api']['response']['data'] = $Londerland->publicUser($Londerland->user);
 	}
 	$response->getBody()->write(jsonE($GLOBALS['api']));
 	return $response
@@ -12,7 +12,7 @@ $app->get('/token/me', function ($request, $response, $args) {
 $app->post('/token/validate', function ($request, $response, $args) {
 	$Londerland = ($request->getAttribute('Londerland')) ?? new Londerland();
 	if ($Londerland->qualifyRequest(999, true)) {
-		$GLOBALS['api']['response']['data'] = $Londerland->validateToken($_REQUEST["Token"], true);
+		$GLOBALS['api']['response']['data'] = $Londerland->publicUser($Londerland->validateToken($_REQUEST["Token"], true));
 	}
 	$response->getBody()->write(jsonE($GLOBALS['api']));
 	return $response

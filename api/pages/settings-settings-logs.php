@@ -78,9 +78,11 @@ function get_page_settings_settings_logs($Londerland)
 				return logIcon(data);
 			}
 		}, {
-			data: "channel"
+			data: "channel",
+			render: $.fn.dataTable.render.text()
 		}, {
-			data: "message"
+			data: "message",
+			render: $.fn.dataTable.render.text()
 		}, {
 			data: "remote_ip_address",
 			"width": "5%",
@@ -88,7 +90,8 @@ function get_page_settings_settings_logs($Londerland)
 				return ipInfoSpan(data);
 			}
 		}, {
-			"data": "username"
+			"data": "username",
+			render: $.fn.dataTable.render.text()
 		}, {
 			data: "context",
 			render: function(data, type, row) {

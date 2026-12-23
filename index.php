@@ -2,6 +2,8 @@
 include 'api/functions.php';
 $Londerland = new Londerland(true);
 $Londerland->seoHeaders();
+// The page holds the visitor's name and tabs, so no proxy or CDN may keep it
+header('Cache-Control: private, no-cache');
 ?>
 <!DOCTYPE html>
 <html lang="en" data-bs-theme="dark" ontouchmove>

@@ -67,7 +67,8 @@ All screenshots use the default dark style. Click a picture to see it full size.
 
 1. Install it (see below) and finish the setup wizard.
 2. Put it behind a reverse proxy with HTTPS (for example Nginx Proxy Manager, Caddy or Traefik) and point your domain at it.
-   Do not expose the container's port to the internet without HTTPS.
+   Do not expose the container's port to the internet without HTTPS: with the proxy on the same machine, publish it as
+   `127.0.0.1:80:80`, so nobody can go around the proxy.
 3. In Londerland, open **Settings > Customize** and set the title, description, logo, favicon, theme and login page.
 4. Add the pages visitors should see as tabs under **Settings > Tab Editor** and set their group to **Guest**.
    Mark one of them as the default tab: that is the page visitors land on. Everything else stays for members only.
@@ -77,7 +78,7 @@ All screenshots use the default dark style. Click a picture to see it full size.
 Visitors who are not logged in can only use the parts of the API that the site itself needs for them: the login page and
 its sign-in methods, the tabs open to guests (and, for a Bookmarks tab, its bookmarks), reverse proxy auth (`api/v2/auth`),
 `robots.txt`, the sitemap and shared AI chats. Everything else under `/api/v2/` (status, plugin list, settings and so on)
-answers `401 Not Authorized` unless you are logged in or send the API key. The API documentation (`/docs`) is for admins only.
+answers `401 Not Authorized` unless you are logged in or send the API key in the `Token` header. The API documentation (`/docs`) is for admins only.
 
 ## Install with Docker
 
@@ -150,7 +151,15 @@ docker run -d \
 
 ### First start
 
-Open `http://<your-server-ip>` in a browser. The setup wizard starts. In the database step, use a folder inside the data volume,
+Open `http://<your-server-ip>` in a browser. The setup wizard starts. It asks for a setup code, which shows that the server is
+yours. Read it in a terminal on the Docker host:
+
+```bash
+docker logs londerland 2>&1 | grep "Setup code"
+```
+
+If the wizard ever appears on a site that was already set up, Londerland cannot find its data folder: do not run the wizard,
+but check the volume. In the database step, use a folder inside the data volume,
 for example `/var/www/html/data/db/`, so the database is kept when the container is replaced.
 
 ### Settings
@@ -236,6 +245,33 @@ Two ways back in:
    Reload the login page; no restart is needed. When OIDC works again, turn it back on under
    **Settings > System Settings > SSO > OIDC Global > Auto-Redirect to OIDC**.
 
+### How OIDC accounts are linked to users
+
+On someone's first OIDC login, Londerland links their provider account to the Londerland user with the same **email address**.
+A matching username alone is not enough, because people can often choose their own username at the provider. After that first
+login the link is fixed: a later change of username or email at the provider does not matter.
+
+If a login ends with *Your account could not be linked*, a user with that username or email already exists, but the provider
+did not confirm the same address. Give both accounts the same email, and make sure the provider sends
+`email_verified: true` (some Authentik versions send `false` by default; change it in the email scope mapping).
+
+The certificate of an `https://` provider is always checked. For a self-signed certificate or your own CA, put the CA certificate
+(PEM) in `londerland-data/config/` and enter `/var/www/html/data/config/<file>` as **CA File** under
+**Settings > System Settings > SSO > OIDC Global**.
+
+### LDAP with SSL or TLS
+
+Londerland refuses an LDAP server whose certificate is not trusted. For a self-signed certificate or your own CA, put the CA
+certificate (PEM) in the data folder, for example `londerland-data/config/ldap-ca.pem`, and enter
+`/var/www/html/data/config/ldap-ca.pem` under **Settings > System Settings > Main > Authentication > LDAP CA File**.
+Then restart the container (`docker restart londerland`), as LDAP certificate settings are only read once.
+The certificate must be valid for the host name you use. If LDAP is your only way to log in and nobody can get in after an
+update, turn the check off on the Docker host until the CA file is in place, and restart the container:
+
+```bash
+docker exec londerland sed -i -e "/'ldapVerifyCert'/d" -e "s/^return \[$/return [\n'ldapVerifyCert' => false,/" /var/www/html/data/config/config.php
+```
+
 ### Lost authenticator (2FA bypass code)
 
 If a user with two-factor authentication (Google Authenticator) loses their authenticator, they log in with their username and
@@ -307,6 +343,27 @@ RewriteRule ^(robots\.txt|sitemap\.xml|security\.txt|\.well-known/security\.txt)
 ```nginx
 rewrite ^/(robots\.txt|sitemap\.xml|security\.txt|\.well-known/security\.txt)$ /api/v2/index.php last;
 ```
+
+**Block the private files as well**: the `data` folder holds the database, settings, logs and backups. Only its images, themes and
+plugins may be reachable. In the same places as above:
+
+```apache
+RewriteRule ^data/(?!(userTabs|favicon|themes|plugins)/) - [F,L]
+RewriteRule ^data/(userTabs|favicon|themes)/.*\.(php[0-9]?|phtml|phar)$ - [F,L,NC]
+RewriteRule ^(\.git|\.github|api/vendor|node_modules|docker|scripts)(/|$) - [F,L]
+RewriteRule ^(api/)?(composer|package|package-lock)\.(json|lock)$ - [F,L]
+```
+
+```nginx
+# above the block that runs PHP files
+location ~ ^/data/(?!(userTabs|favicon|themes|plugins)/) { return 403; }
+location ~* ^/data/(userTabs|favicon|themes)/.*\.(php[0-9]?|phtml|phar)$ { return 403; }
+location ~ ^/(\.git|\.github|api/vendor|node_modules|docker|scripts)(/|$) { return 403; }
+location ~ ^/(api/)?(composer|package|package-lock)\.(json|lock)$ { return 403; }
+```
+
+Then check it: `https://your-site/data/config/config.php` has to answer **403 Forbidden**. The setup code of the wizard is in the
+error log of the web server.
 
 ## Website: announcement and SEO
 

@@ -280,6 +280,13 @@ trait NormalFunctions
 		$_SERVER['HTTP_HOST'] = $_SERVER['HTTP_HOST'] ?? '';
 		$Domain = $this->parseDomain($_SERVER['HTTP_HOST']);
 		$DomainTest = $this->parseDomain($_SERVER['HTTP_HOST'], true);
+		if ($name === $this->cookieName && !($this->config['cookieSharedDomain'] ?? true)) {
+			// Only for this host: no domain. Copies from before this setting was changed are removed.
+			foreach (array_filter([$Domain, $DomainTest]) as $oldDomain) {
+				header('Set-Cookie: ' . rawurlencode($name) . '=; expires=' . gmdate('D, d-M-Y H:i:s', time() - 3600) . ' GMT; path=' . $path . '; domain=' . $oldDomain, false);
+			}
+			$Domain = '';
+		}
 		if ($type == 'set') {
 			$_COOKIE[$name] = $value;
 			header('Set-Cookie: ' . rawurlencode($name) . '=' . rawurlencode($value)

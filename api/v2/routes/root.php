@@ -56,7 +56,7 @@ $app->get('/launch[/]', function ($request, $response, $args) {
 	$tabInfo = $Londerland->getUserTabsAndCategories();
 	$GLOBALS['api']['response']['data']['categories'] = ($tabInfo['categories']) ?? false;
 	$GLOBALS['api']['response']['data']['tabs'] = ($tabInfo['tabs']) ?? false;
-	$GLOBALS['api']['response']['data']['user'] = $Londerland->user;
+	$GLOBALS['api']['response']['data']['user'] = $Londerland->publicUser($Londerland->user);
 	$GLOBALS['api']['response']['data']['theme'] = $Londerland->config['theme'];
 	$GLOBALS['api']['response']['data']['style'] = $Londerland->config['style'];
 	// Only admins (or a fresh install) see the real version; everyone else gets the hashed file version, used for ?v=

@@ -125,7 +125,7 @@ function get_page_settings_user_manage_users($Londerland)
 				alert("Could not get ID");
 				return;
 			}
-			londerlandAPI2("PUT", "api/v2/users/" + id, { [field]: value }, true).done(function(data) {
+			londerlandConfirmedAPI("PUT", "api/v2/users/" + id, { [field]: value }).done(function(data) {
 				message("User Updated", data.response.message, activeInfo.settings.notifications.position, "#FFF", "success", "5000");
 			}).fail(function(xhr) {
 				cell.restoreOldValue();

@@ -19,10 +19,10 @@ class LonderlandLogger extends Logger
 	private const ERRORS_KEY = '_londerland_errors';
 	private string $username;
 
-	public function __construct(string $channel, string $username, string $file, int $maxFiles, Level $level, ?SlackWebhookHandler $slackHandler = null)
+	public function __construct(string $channel, string $username, string $file, int $maxFiles, Level $level, ?SlackWebhookHandler $slackHandler = null, string $remoteIp = '127.0.0.1')
 	{
 		$this->username = $username !== '' ? $username : Uuid::uuid4()->toString();
-		$formatter = new LonderlandLogFormatter();
+		$formatter = new LonderlandLogFormatter($remoteIp);
 		$fileHandler = new RotatingFileHandler($file, $maxFiles, $level);
 		$fileHandler->setFormatter($formatter);
 		$handlers = [$fileHandler];
@@ -130,6 +130,15 @@ class LonderlandLogger extends Logger
 
 class LonderlandLogFormatter extends JsonFormatter
 {
+	private string $remoteIp;
+
+	// $remoteIp: the visitor's address from userIP(), which only believes X-Forwarded-For from trusted proxies
+	public function __construct(string $remoteIp)
+	{
+		parent::__construct();
+		$this->remoteIp = $remoteIp;
+	}
+
 	public function format(LogRecord $record): string
 	{
 		$context = $record->context;
@@ -144,7 +153,7 @@ class LonderlandLogFormatter extends JsonFormatter
 			'file' => $record->extra['file'] ?? null,
 			'line' => $record->extra['line'] ?? null,
 			'context' => $context,
-			'remote_ip_address' => $this->remoteIpAddress(),
+			'remote_ip_address' => $this->remoteIp,
 			'server_ip_address' => $_SERVER['SERVER_ADDR'] ?? '127.0.0.1',
 			'user_agent' => $_SERVER['HTTP_USER_AGENT'] ?? 'unknown',
 			'datetime' => $record->datetime->format('Y-m-d H:i:s.u'),
@@ -155,13 +164,5 @@ class LonderlandLogFormatter extends JsonFormatter
 			$formatted['errors'] = $errors;
 		}
 		return $this->toJson($this->normalize($formatted), true) . ($this->appendNewline ? "\n" : '');
-	}
-
-	private function remoteIpAddress(): string
-	{
-		if (isset($_SERVER['HTTP_X_FORWARDED_FOR'])) {
-			return explode(',', $_SERVER['HTTP_X_FORWARDED_FOR'])[0];
-		}
-		return $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
 	}
 }

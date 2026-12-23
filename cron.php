@@ -3,7 +3,7 @@ require_once 'api/functions.php';
 $Londerland = new Londerland();
 if ($Londerland->isLocalOrServer() && $Londerland->hasDB()) {
 	// Set user as Londerland API
-	$_GET['apikey'] = $Londerland->config['londerlandAPI'];
+	$GLOBALS['londerlandCronApiKey'] = $Londerland->config['londerlandAPI'];
 	// Create a new scheduler
 	$scheduler = new LonderlandScheduler();
 	// Clear any pre-existing jobs if any
