@@ -15,6 +15,7 @@
 #   -e LONDERLAND_LOGIN_ALLOWED_IPS=192.168.1.0/24,10.8.0.0/24 \
 # Behind a reverse proxy, also the proxy's IP or subnet so the visitor's real IP is used:
 #   -e LONDERLAND_TRUSTED_PROXIES=172.18.0.0/16 \
+# Reverse proxy on this same machine: use -p 127.0.0.1:80:80 below, so nobody can go around the proxy.
 # Optional: a headless Chrome so AI Chat can read pages that need JavaScript. Both containers then need a shared
 # network: remove the # in front of the three lines below, set your own long random TOKEN, and add
 #   --network londerland \

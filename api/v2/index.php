@@ -99,13 +99,13 @@ function apiGateTabPath($url)
  */
 function apiGateAllows($Londerland, $method, $path)
 {
-	// before the wizard has run there are no accounts yet
+	// before the wizard has run there are no accounts yet: only what the setup screens use
 	if (!$Londerland->hasDB()) {
-		return true;
+		return (bool)preg_match('#^(GET /(launch|status|page/(wizard|dependencies|error)|londerland/error(/.*)?)|POST /(wizard|test/path|test/database))/?$#', $method . ' ' . $path);
 	}
 	// a locked account only reaches the lock screen (and the public routes) until it is unlocked
 	$locked = !empty($Londerland->user['loggedin']) && ($Londerland->user['locked'] ?? 0) == 1
-		&& !$Londerland->isApiKey($Londerland->getallheadersi()['token'] ?? ($_GET['apikey'] ?? false));
+		&& !$Londerland->isApiKey($Londerland->requestApiKey());
 	// logged in, or the API key
 	if (!$locked && $Londerland->getUserLevel() < 999) {
 		return true;
@@ -136,6 +136,33 @@ function apiGateAllows($Londerland, $method, $path)
 	return false;
 }
 
+/*
+ * A change that another website makes the visitor's browser send, with the login cookie of Londerland (CSRF).
+ * Browsers say where a request comes from: Sec-Fetch-Site on https, Origin otherwise. Programs send neither, but have no
+ * cookie to misuse. Reverse proxy auth is left out: it passes on the headers of requests to other sites.
+ */
+function isForeignRequest($Londerland, $method, $path)
+{
+	if (empty($Londerland->user['loggedin']) || $Londerland->isApiKey($Londerland->requestApiKey()) || preg_match('#^/?(londerland-)?auth([-/].*)?$#', $path)) {
+		return false;
+	}
+	// These GET addresses change or send something too
+	if (in_array($method, array('GET', 'HEAD', 'OPTIONS'), true) && !preg_match('#^/(logout|update/|plugins/php-mailer/email/test|plugins/aichat/test)#', $path)) {
+		return false;
+	}
+	$site = $_SERVER['HTTP_SEC_FETCH_SITE'] ?? '';
+	if ($site !== '') {
+		return !in_array($site, array('same-origin', 'none'), true);
+	}
+	$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+	if ($origin === '') {
+		return false;
+	}
+	$host = parse_url($origin, PHP_URL_HOST);
+	$port = parse_url($origin, PHP_URL_PORT);
+	return strcasecmp((string)$host . ($port ? ':' . $port : ''), (string)($_SERVER['HTTP_HOST'] ?? '')) !== 0;
+}
+
 overWriteURI();
 // Instantiate App
 $app = AppFactory::create();
@@ -162,7 +189,22 @@ $app->add(function ($request, $handler) {
 			->withHeader('Content-Type', 'application/json;charset=UTF-8')
 			->withStatus(401);
 	}
-	return $handler->handle($request);
+	if (isForeignRequest($Londerland, strtoupper($request->getMethod()), apiGatePath($request))) {
+		$response = new \Slim\Psr7\Response();
+		$response->getBody()->write(jsonE(array(
+			'response' => array(
+				'result' => 'error',
+				'message' => 'Request from another website refused',
+				'data' => null
+			)
+		)));
+		return $response
+			->withHeader('Content-Type', 'application/json;charset=UTF-8')
+			->withStatus(403);
+	}
+	$response = $handler->handle($request);
+	// Answers differ per user, so no proxy or CDN may keep them (routes with their own rule keep it)
+	return $response->hasHeader('Cache-Control') ? $response : $response->withHeader('Cache-Control', 'private, no-store');
 });
 //$app->add(new Lowercase());
 /*

@@ -559,7 +559,7 @@ $(document).on("click", ".editUserAdmin", function () {
 	}
 	var callbacks = $.Callbacks();
 	callbacks.add( buildUserManagement );
-	londerlandAPI2('PUT','api/v2/users/' + userInfo.id, userInfo,true).done(function(data) {
+	londerlandConfirmedAPI('PUT','api/v2/users/' + userInfo.id, userInfo).done(function(data) {
 		try {
 			var response = data.response;
 		}catch(e) {
@@ -1200,7 +1200,7 @@ $(document).on("click", ".testPath", function () {
     if (typeof path == 'undefined' || path == '') {
         message('Path Error',' Please enter a path for DB',activeInfo.settings.notifications.position,'#FFF','warning','10000');
     }else{
-        londerlandAPI2('POST','api/v2/test/path',{path:path}).done(function(data) {
+        londerlandAPI2('POST','api/v2/test/path',{path:path,setupCode:$('#form-setupCode').val()}).done(function(data) {
             var html = data.response;
             message('Path',' Path is good to go',activeInfo.settings.notifications.position,'#FFF','success','10000');
         }).fail(function(xhr) {

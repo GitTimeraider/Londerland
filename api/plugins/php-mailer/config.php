@@ -16,6 +16,7 @@ return array(
 	'PHPMAILER-emailTemplateReset' => '
 	<h2>Hey there {user}!</h2><br />
 	Looks like you forgot your password.  Well, I got you...  Here is your new password: {password}<br />
+	It works for one hour. Your old password keeps working until you log in with this one.<br />
 	If you want to change it once you log in, you can.  Head over to my website: {domain}<br />
 	',
 	'PHPMAILER-emailTemplateResetSubject' => 'Password Reset',

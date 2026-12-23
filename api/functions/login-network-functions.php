@@ -129,6 +129,140 @@ trait LoginNetworkFunctions
 		return false;
 	}
 
+	/* ===== setup code =====
+	 * Without a config file Londerland starts its setup wizard: on a new install, but also when the data folder is
+	 * suddenly missing. So that no visitor can take over the site then, the wizard asks for a code that is only written
+	 * to the container log (docker logs). It is kept in a .php file, which shows nothing when it is opened.
+	 */
+	private function setupCodeFile()
+	{
+		return dirname($this->userConfigPath) . DIRECTORY_SEPARATOR . 'setup-code.php';
+	}
+
+	// Called when the wizard opens: makes the code when there is none, and writes it to the log at most once a minute
+	public function announceSetupCode()
+	{
+		if ($this->hasConfig()) {
+			return;
+		}
+		$file = $this->setupCodeFile();
+		if (!is_file($file)) {
+			$this->makeDir(dirname($file), 0770);
+			$code = $this->randString(12, 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789');
+			// x: of two visitors at the same time, only the first makes a code
+			$handle = @fopen($file, 'x');
+			if ($handle) {
+				fwrite($handle, "<?php return '" . $code . "';\n");
+				fclose($handle);
+				@chmod($file, 0600);
+			}
+		} elseif (filemtime($file) > time() - 60) {
+			return;
+		}
+		@touch($file);
+		clearstatcache(true, $file);
+		$code = is_file($file) ? include $file : null;
+		file_put_contents('php://stderr', is_string($code) ? '[Londerland] Setup code for the setup wizard: ' . $code . PHP_EOL : '[Londerland] Could not write the setup code: is the data folder writable?' . PHP_EOL);
+	}
+
+	public function checkSetupCode($array)
+	{
+		$file = $this->setupCodeFile();
+		$expected = is_file($file) ? include $file : null;
+		$code = $array['setupCode'] ?? null;
+		if (is_string($expected) && $expected !== '' && is_string($code) && hash_equals($expected, strtoupper(trim($code)))) {
+			return true;
+		}
+		$this->setAPIResponse('error', 'The setup code is not correct. It is in the container log (docker logs).', 403);
+		return false;
+	}
+
+	public function forgetSetupCode()
+	{
+		@unlink($this->setupCodeFile());
+	}
+
+	/* ===== passwords from recovery e-mails =====
+	 * Asking for a new password changes nothing yet, as anyone can fill in someone's e-mail address: the password from
+	 * the e-mail works next to the current one for an hour, and replaces it on the first login. Stored hashed.
+	 */
+	private const RECOVERY_LIFETIME = 3600;
+
+	private function recoveryPasswords(callable $change)
+	{
+		$handle = @fopen(dirname($this->userConfigPath) . DIRECTORY_SEPARATOR . 'recovery-passwords.json', 'c+');
+		if (!$handle) {
+			return null;
+		}
+		flock($handle, LOCK_EX);
+		@chmod(dirname($this->userConfigPath) . DIRECTORY_SEPARATOR . 'recovery-passwords.json', 0600);
+		$entries = array_filter(json_decode((string)stream_get_contents($handle), true) ?: [], function ($entry) {
+			return ($entry['expires'] ?? 0) > time();
+		});
+		$result = $change($entries);
+		ftruncate($handle, 0);
+		rewind($handle);
+		fwrite($handle, json_encode((object)$entries));
+		fflush($handle);
+		flock($handle, LOCK_UN);
+		fclose($handle);
+		return $result;
+	}
+
+	public function saveRecoveryPassword($userId, $password)
+	{
+		$hash = password_hash($password, PASSWORD_BCRYPT);
+		$this->recoveryPasswords(function (&$entries) use ($userId, $hash) {
+			$entries[(int)$userId] = ['hash' => $hash, 'expires' => time() + self::RECOVERY_LIFETIME];
+		});
+	}
+
+	public function isRecoveryPassword($userId, $password)
+	{
+		$hash = $this->recoveryPasswords(function (&$entries) use ($userId) {
+			return $entries[(int)$userId]['hash'] ?? null;
+		});
+		return is_string($hash) && is_string($password) && password_verify($password, $hash);
+	}
+
+	public function forgetRecoveryPassword($userId)
+	{
+		$this->recoveryPasswords(function (&$entries) use ($userId) {
+			unset($entries[(int)$userId]);
+		});
+	}
+
+	/**
+	 * Before a change that hands over the account (password, e-mail address, 2FA): a login of the last 10 minutes or the
+	 * current password. The first also covers users without a password they know (OpenID Connect, proxy login).
+	 */
+	public function confirmIdentity($array)
+	{
+		if ($this->isApiKey($this->requestApiKey()) || empty($this->user['userID'])) {
+			return true;
+		}
+		$login = $this->user['tokenDate'] ?? null;
+		if ($login instanceof DateTimeInterface && $login->getTimestamp() > time() - 600) {
+			return true;
+		}
+		$password = is_array($array) ? ($array['currentPassword'] ?? null) : null;
+		$message = 'Enter your current password to make this change. If you do not have one, log out and in again first.';
+		if (is_string($password) && $password !== '') {
+			$throttleKeys = $this->throttleKeys('confirm', $this->user['username']);
+			if ($this->throttleWait($throttleKeys) > 0) {
+				$this->setAPIResponse('error', 'Too many wrong passwords. Try again later.', 429);
+				return false;
+			}
+			if (password_verify($password, (string)($this->getUserById($this->user['userID'])['password'] ?? ''))) {
+				return true;
+			}
+			$this->throttleHit($throttleKeys);
+			$message = 'That password is not correct';
+		}
+		$this->setAPIResponse('error', $message, 403, ['confirmPassword' => true]);
+		return false;
+	}
+
 	/* ===== limit on wrong logins, kept on the server =====
 	 * The browser used to count its own wrong logins, so a script could simply try passwords without end. Wrong
 	 * passwords and 2FA codes are now counted per account and per address in data/config/login-throttle.json

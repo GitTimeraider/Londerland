@@ -97,7 +97,7 @@ $app->post('/test/folder', function ($request, $response, $args) {
 });
 $app->post('/test/database', function ($request, $response, $args) {
 	$Londerland = ($request->getAttribute('Londerland')) ?? new Londerland();
-	if ($Londerland->qualifyRequest(1, true) || !$Londerland->hasConfig()) {
+	if ($Londerland->hasConfig() ? $Londerland->qualifyRequest(1, true) : $Londerland->checkSetupCode($Londerland->apiData($request))) {
 		$Londerland->testDatabaseConnection($Londerland->apiData($request));
 	}
 	$response->getBody()->write(jsonE($GLOBALS['api']));

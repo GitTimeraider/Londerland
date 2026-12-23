@@ -86,7 +86,7 @@ trait OIDCFunctions
 			return $cached['data'];
 		}
 		try {
-			$options = ($this->localURL($config['discoveryUrl'])) ? array('verify' => false) : array('verify' => $this->getCert());
+			$options = ['verify' => $this->config['oidcCaFile'] ?: $this->getCert()];
 			$response = \WpOrg\Requests\Requests::get($config['discoveryUrl'], [], $options);
 			if ($response->success) {
 				$discovery = json_decode($response->body, true);
@@ -210,7 +210,7 @@ trait OIDCFunctions
 			'code_verifier' => $codeVerifier,
 		];
 		try {
-			$options = ($this->localURL($discovery['token_endpoint'])) ? array('verify' => false) : array('verify' => $this->getCert());
+			$options = ['verify' => $this->config['oidcCaFile'] ?: $this->getCert()];
 			$response = \WpOrg\Requests\Requests::post($discovery['token_endpoint'], [
 				'Content-Type' => 'application/x-www-form-urlencoded',
 			], http_build_query($data), $options);
@@ -238,7 +238,7 @@ trait OIDCFunctions
 			return null;
 		}
 		try {
-			$options = ($this->localURL($discovery['userinfo_endpoint'])) ? array('verify' => false) : array('verify' => $this->getCert());
+			$options = ['verify' => $this->config['oidcCaFile'] ?: $this->getCert()];
 			$response = \WpOrg\Requests\Requests::get($discovery['userinfo_endpoint'], [
 				'Authorization' => 'Bearer ' . $accessToken,
 			], $options);
@@ -254,16 +254,35 @@ trait OIDCFunctions
 	}
 
 	/**
-	 * Decode JWT ID token (without verification - tokens already verified by provider)
+	 * The claims of the ID token, or null when it is not for this login. It comes straight from the provider's token
+	 * endpoint, over a connection whose certificate is checked, so its signature does not have to be (OpenID Connect
+	 * Core 3.1.3.7, point 6); issuer, audience, expiry and nonce do.
 	 */
-	public function decodeOIDCIdToken($idToken)
+	public function validateOIDCIdToken($provider, $idToken, $nonce)
 	{
-		$parts = explode('.', $idToken);
-		if (count($parts) !== 3) {
+		$parts = explode('.', (string)$idToken);
+		$claims = count($parts) === 3 ? json_decode((string)base64_decode(strtr($parts[1], '-_', '+/')), true) : null;
+		$issuer = (string)($this->getOIDCDiscovery($provider)['issuer'] ?? '');
+		$clientId = (string)$this->getOIDCProviderConfig($provider)['clientId'];
+		$problem = null;
+		if (!is_array($claims)) {
+			$problem = 'missing or unreadable';
+		} elseif ($issuer === '' || ($claims['iss'] ?? null) !== $issuer) {
+			$problem = 'other issuer';
+		} elseif ($clientId === '' || !in_array($clientId, (array)($claims['aud'] ?? []), true) || (isset($claims['azp']) && $claims['azp'] !== $clientId)) {
+			$problem = 'meant for another client';
+		} elseif (!is_numeric($claims['exp'] ?? null) || $claims['exp'] < time() - 60) {
+			$problem = 'expired';
+		} elseif (!is_string($nonce) || $nonce === '' || !is_string($claims['nonce'] ?? null) || !hash_equals($nonce, $claims['nonce'])) {
+			$problem = 'nonce does not match';
+		} elseif (!is_string($claims['sub'] ?? null) || $claims['sub'] === '') {
+			$problem = 'no subject';
+		}
+		if ($problem) {
+			$this->setLoggerChannel('OIDC')->warning('ID token refused: ' . $problem);
 			return null;
 		}
-		$payload = json_decode(base64_decode(strtr($parts[1], '-_', '+/')), true);
-		return $payload;
+		return $claims;
 	}
 
 	/**
@@ -429,8 +448,8 @@ trait OIDCFunctions
 		$existingUser = $this->findOIDCUser($issuer, $subject);
 		if (!$existingUser) {
 			// First login of this provider account. A username alone proves nothing, as people can often choose it at the
-			// provider; an address the provider marks as not verified could be anyone's
-			$emailVerified = $email !== '' && (!array_key_exists('email_verified', $userInfo) || filter_var($userInfo['email_verified'], FILTER_VALIDATE_BOOLEAN));
+			// provider; an address the provider does not mark as verified could be anyone's
+			$emailVerified = $email !== '' && filter_var($userInfo['email_verified'] ?? false, FILTER_VALIDATE_BOOLEAN);
 			$match = $emailVerified ? $this->getUserByEmail($email) : null;
 			if ($match && !$this->config['oidcLinkExistingUsers'] && mb_strtolower((string)$match['username']) !== mb_strtolower($username)) {
 				$match = null;
@@ -502,21 +521,18 @@ trait OIDCFunctions
 			$this->setAPIResponse('error', 'Failed to exchange authorization code', 500);
 			return false;
 		}
-		// Get user info from userinfo endpoint or ID token
-		$userInfo = $this->getOIDCUserInfo($provider, $tokens['access_token']);
-		if (!$userInfo && !empty($tokens['id_token'])) {
-			$userInfo = $this->decodeOIDCIdToken($tokens['id_token']);
-		}
-		if (!$userInfo) {
-			$this->setAPIResponse('error', 'Failed to get user information', 500);
+		$nonce = $_SESSION['oidc_nonce'] ?? null;
+		unset($_SESSION['oidc_nonce']);
+		$claims = $this->validateOIDCIdToken($provider, $tokens['id_token'] ?? '', $nonce);
+		if (!$claims) {
+			$this->setAPIResponse('error', 'The provider sent an invalid ID token', 400);
 			return false;
 		}
-		// Validate nonce if present
-		$storedNonce = $_SESSION['oidc_nonce'] ?? null;
-		unset($_SESSION['oidc_nonce']);
-		if ($storedNonce && isset($userInfo['nonce']) && !hash_equals($storedNonce, $userInfo['nonce'])) {
-			$this->setLoggerChannel('OIDC')->warning('Nonce mismatch');
-			$this->setAPIResponse('error', 'Invalid nonce', 400);
+		// The userinfo endpoint usually knows more (groups); it has to be about the same person
+		$userInfo = $this->getOIDCUserInfo($provider, $tokens['access_token']) ?: $claims;
+		if (($userInfo['sub'] ?? null) !== $claims['sub']) {
+			$this->setLoggerChannel('OIDC')->warning('User information is about someone else than the ID token');
+			$this->setAPIResponse('error', 'Failed to get user information', 400);
 			return false;
 		}
 		// Extract groups

@@ -179,6 +179,7 @@ return [
 	'slackLogWebHookChannel' => '',
 	'matchUserAgents' => false,
 	'matchUserIP' => false,
+	'cookieSharedDomain' => true,
 	'bypassLoginForLocal' => false,
 	'localLoginUserId' => "1",
 	// OIDC Global Settings
@@ -186,6 +187,7 @@ return [
 	'oidcAutoRedirect' => false,
 	'oidcAutoRedirectProvider' => '',
 	'oidcAutoRedirectLogoutUrl' => '',
+	'oidcCaFile' => '',
 	'oidcAutoCreateUsers' => true,
 	'oidcLinkExistingUsers' => true,
 	'oidcDefaultGroupId' => '4',

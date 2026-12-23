@@ -16,7 +16,7 @@ function oidcStartSession()
 		session_set_cookie_params([
 			'lifetime' => 600, // 10 minutes for OIDC flow
 			'path' => '/',
-			'secure' => isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on',
+			'secure' => ($_SERVER['HTTPS'] ?? '') === 'on' || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https',
 			'httponly' => true,
 			'samesite' => 'Lax' // Lax allows the session cookie to be sent on top-level navigations
 		]);
