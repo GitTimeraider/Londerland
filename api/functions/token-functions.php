@@ -21,7 +21,9 @@ trait TokenFunctions
 
 	public function validationConstraints()
 	{
+		$config = $this->configToken();
 		return [
+			new Lcobucci\JWT\Validation\Constraint\SignedWith($config->signer(), $config->verificationKey()),
 			new Lcobucci\JWT\Validation\Constraint\IssuedBy('Londerland'),
 			new Lcobucci\JWT\Validation\Constraint\PermittedFor('Londerland'),
 			new Lcobucci\JWT\Validation\Constraint\LooseValidAt(Lcobucci\Clock\SystemClock::fromUTC())

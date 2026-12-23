@@ -158,8 +158,11 @@ trait TwoFAFunctions
 		}
 	}
 
-	public function save2FA($secret, $type)
+	public function save2FA($secret, $type, $confirm = null)
 	{
+		if (!$this->confirmIdentity($confirm)) {
+			return false;
+		}
 		if (!$secret || $secret == '') {
 			$this->setAPIResponse('error', 'Secret was not supplied or left blank', 422);
 			return false;
@@ -184,8 +187,11 @@ trait TwoFAFunctions
 		return $this->processQueries($response);
 	}
 
-	public function remove2FA()
+	public function remove2FA($confirm = null)
 	{
+		if (!$this->confirmIdentity($confirm)) {
+			return false;
+		}
 		$response = [
 			array(
 				'function' => 'query',

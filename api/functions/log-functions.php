@@ -311,7 +311,7 @@ trait LogFunctions
 					);
 				}
 			}
-			$this->logger = new LonderlandLogger($channel, $username, $this->tempLogIfNeeded(), $maxFiles, Monolog\Level::fromValue($logLevel), $slackHandler);
+			$this->logger = new LonderlandLogger($channel, $username, $this->tempLogIfNeeded(), $maxFiles, Monolog\Level::fromValue($logLevel), $slackHandler, $this->userIP());
 			$this->loggerSetup = true;
 			return $this->logger;
 		} catch (Exception $e) {

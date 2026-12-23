@@ -685,8 +685,8 @@ class Londerland
 			return false;
 		}
 		try {
-			$options = array('verify' => false);
-			$response = \WpOrg\Requests\Requests::get('https://ipinfo.io/' . $ip . '/?token=ddd0c072ad5021', array(), $options);
+			$options = array('verify' => $this->getCert());
+			$response = \WpOrg\Requests\Requests::get('https://ipinfo.io/' . rawurlencode($ip) . '/?token=ddd0c072ad5021', array(), $options);
 			if ($response->success) {
 				$api = json_decode($response->body, true);
 				$this->setResponse(200, null, $api);
@@ -1764,7 +1764,7 @@ class Londerland
 			$tokenCheck = ($tokenKey !== false);
 			if (!$tokenCheck) {
 				$this->setLoggerChannel('Authentication');
-				$this->logger->debug('Token failed check against all token listings', $allTokens);
+				$this->logger->debug('Token failed check against all token listings', ['tokens' => array_column((array)$allTokens, 'id')]);
 				$this->invalidToken($token);
 				if ($api) {
 					$this->setResponse(403, 'Token was not in approved list');
@@ -1811,13 +1811,37 @@ class Londerland
 				$this->setResponse(403, 'Token was invalid');
 			}
 			$this->setLoggerChannel('Authentication');
-			$this->logger->debug('User  token was invalid', ['token' => $token]);
+			$this->logger->debug('User token was invalid');
 			$this->invalidToken($token);
 		}
 		if ($api) {
 			$this->setResponse(403, 'Token was invalid');
 		}
 		return false;
+	}
+
+	/**
+	 * The user for API answers: without the session tokens, which only belong in the HttpOnly cookie
+	 */
+	public function publicUser($user)
+	{
+		if (!is_array($user)) {
+			return $user;
+		}
+		$current = $user['token'] ?? null;
+		unset($user['token']);
+		if (is_array($user['tokenList'] ?? null)) {
+			$user['tokenList'] = array_map(function ($token) use ($current) {
+				return [
+					'id' => $token['id'],
+					'ip' => $token['ip'],
+					'created' => $token['created'],
+					'expires' => $token['expires'],
+					'isCurrent' => $current !== null && $token['token'] === $current,
+				];
+			}, $user['tokenList']);
+		}
+		return $user;
 	}
 
 	public function getUserFromToken($token)
@@ -1971,7 +1995,7 @@ class Londerland
 	public function getUserLevel()
 	{
 		// Grab token
-		$requesterToken = $this->getallheadersi()['token'] ?? ($_GET['apikey'] ?? false);
+		$requesterToken = $this->requestApiKey();
 		$apiKey = ($this->config['londerlandAPI']) ?? null;
 		// Check token or API key
 		// If API key, return 0 for admin
@@ -1983,6 +2007,13 @@ class Londerland
 		}
 		// All else fails?  return guest id
 		return 999;
+	}
+
+	// Only from the Token header: an address with the key in it ends up in proxy logs and browser history.
+	// cron.php, which runs without a request, sets the global.
+	public function requestApiKey()
+	{
+		return $this->getallheadersi()['token'] ?? ($GLOBALS['londerlandCronApiKey'] ?? false);
 	}
 
 	// The API key (Settings > System Settings > Main > API), compared in constant time and only as text
@@ -2632,7 +2663,9 @@ HTML;
 				$this->settingsOption('html', null, ['class' => 'ldapAuth switchAuth', 'label' => 'Account DN', 'html' => '<span id="accountDN" class="ldapAuth switchAuth">' . $this->config['authBackendHostPrefix'] . 'TestAcct' . $this->config['authBackendHostSuffix'] . '</span>']),
 				$this->settingsOption('blank', null, ['class' => 'ldapAuth switchAuth']),
 				$this->settingsOption('switch', 'ldapSSL', ['class' => 'ldapAuth switchAuth', 'label' => 'Enable LDAP SSL', 'help' => 'This will enable the use of SSL for LDAP connections']),
-				$this->settingsOption('switch', 'ldapSSL', ['class' => 'ldapAuth switchAuth', 'label' => 'Enable LDAP TLS', 'help' => 'This will enable the use of TLS for LDAP connections']),
+				$this->settingsOption('switch', 'ldapTLS', ['class' => 'ldapAuth switchAuth', 'label' => 'Enable LDAP TLS', 'help' => 'This will enable the use of TLS for LDAP connections']),
+				$this->settingsOption('switch', 'ldapVerifyCert', ['class' => 'ldapAuth switchAuth', 'label' => 'Verify LDAP Certificate', 'help' => 'With SSL or TLS on, refuse an LDAP server whose certificate is not trusted. For a self-signed certificate or your own CA, fill in the CA file below. Restart the container after changing this']),
+				$this->settingsOption('input', 'ldapCaFile', ['class' => 'ldapAuth switchAuth', 'label' => 'LDAP CA File', 'placeholder' => '/var/www/html/data/config/ldap-ca.pem', 'help' => 'Optional: path inside the container of the certificate (PEM) that signed the certificate of your LDAP server. Empty = the certificates every system trusts. Restart the container after changing this']),
 				$this->settingsOption('test', 'ldap', ['class' => 'ldapAuth switchAuth']),
 				$this->settingsOption('test', '', ['label' => 'Test Login', 'class' => 'ldapAuth switchAuth', 'text' => 'Test Login', 'attr' => 'onclick="showLDAPLoginTest()"']),
 			],
@@ -2644,6 +2677,7 @@ HTML;
 				$this->settingsOption('select', 'lockoutMinAuth', ['label' => 'Lockout Groups From', 'options' => $this->groupSelect()]),
 				$this->settingsOption('select', 'lockoutMaxAuth', ['label' => 'Lockout Groups To', 'options' => $this->groupSelect()]),
 				$this->settingsOption('switch', 'matchUserAgents', ['label' => 'Match UserAgent', 'help' => 'Match Browser UserAgent to Token UserAgent - Can be very aggressive on matching']),
+				$this->settingsOption('switch', 'cookieSharedDomain', ['label' => 'Share Login with Subdomains', 'help' => 'Needed when your reverse proxy uses api/v2/auth to protect other sites on the same domain. Turn it off if it does not, so those sites never receive the login cookie']),
 				$this->settingsOption('switch', 'matchUserIP', ['label' => 'Match User IP', 'help' => 'Match User IP to Token IP - Also allows approval if user token is valid and is local to server']),
 				$this->settingsOption('switch', 'traefikAuthEnable', ['label' => 'Enable Traefik Auth Redirect', 'help' => 'This will enable the webserver to forward errors so traefik will accept them']),
 				$this->settingsOption('input', 'traefikDomainOverride', ['label' => 'Traefik Domain for Return Override', 'help' => 'Please use a FQDN on this URL Override', 'placeholder' => 'http(s)://domain']),
@@ -2799,8 +2833,10 @@ HTML;
 				]]),
 				$this->settingsOption('url', 'oidcAutoRedirectLogoutUrl', ['label' => 'Custom Logout URL', 'help' => 'Redirect to this URL after logout (e.g., OIDC provider logout endpoint)']),
 				$this->settingsOption('blank'),
+				$this->settingsOption('input', 'oidcCaFile', ['label' => 'CA File', 'placeholder' => '/var/www/html/data/config/oidc-ca.pem', 'help' => 'Only for a provider with a self-signed certificate or your own CA: path inside the container of the CA certificate (PEM)']),
+				$this->settingsOption('blank'),
 				$this->settingsOption('switch', 'oidcAutoCreateUsers', ['label' => 'Auto-Create Users', 'help' => 'Automatically create users on first OIDC login']),
-				$this->settingsOption('switch', 'oidcLinkExistingUsers', ['label' => 'Link Existing Users', 'help' => 'Link OIDC accounts to existing Londerland users by email']),
+				$this->settingsOption('switch', 'oidcLinkExistingUsers', ['label' => 'Link Existing Users', 'help' => 'On the first OIDC login, link to the existing Londerland user with the same email. The provider has to confirm that the email is verified. When off, both the username and the email have to match']),
 				$this->settingsOption('switch', 'oidcUpdateGroupsOnLogin', ['label' => 'Update Groups on Login', 'help' => 'Re-sync group membership from OIDC on each login']),
 				$this->settingsOption('select', 'oidcDefaultGroupId', ['label' => 'Default Group', 'help' => 'Group assigned to new OIDC users if no mapping matches', 'options' => $this->groupSelect()]),
 				$this->settingsOption('blank'),
@@ -3033,6 +3069,9 @@ HTML;
 			$this->setAPIResponse('error', 'Endpoint disabled as database already exists', 401);
 			return false;
 		}
+		if (!$this->checkSetupCode($array)) {
+			return false;
+		}
 		$path = $array['path'] ?? null;
 		if (file_exists($path)) {
 			if (is_writable($path)) {
@@ -3079,6 +3118,9 @@ HTML;
 		}
 		if($this->hasConfig() && $this->hasDB()) {
 			$this->setAPIResponse('error', 'Endpoint disabled as database already exists', 401);
+			return false;
+		}
+		if (!$this->checkSetupCode($array)) {
 			return false;
 		}
 		$array['driver'] = $array['driver'] ?? 'sqlite3';
@@ -3173,6 +3215,7 @@ HTML;
 			if ($this->createDB($path)) {
 				// Add in first user
 				if ($this->createFirstAdmin($username, $password, $email)) {
+					$this->forgetSetupCode();
 					if ($this->createToken($username, $email, 1)) {
 						return true;
 					} else {
@@ -3736,8 +3779,8 @@ HTML;
 							If this was you, please ignore this email.<br /><br />
 							If this wasn\'t you, please change your password and revoke all tokens.<br /><br />
 							<b>Details:</b><br/ >
-							IP: ' . $this->userIP() . '<br />
-							Browser: ' . $_SERVER ['HTTP_USER_AGENT'] . '<br />
+							IP: ' . htmlspecialchars($this->userIP()) . '<br />
+							Browser: ' . htmlspecialchars((string)($_SERVER['HTTP_USER_AGENT'] ?? '')) . '<br />
 							',
 						'subject' => 'We noticed a login attempt to your account on a new device.',
 						'user' => $result['username'],
@@ -3861,6 +3904,11 @@ HTML;
 						// perform the internal authentication step
 						if (password_verify($password, $result['password'])) {
 							$this->logger->debug('User password has been verified');
+							$authSuccess = true;
+						} elseif (isset($result['id']) && $this->isRecoveryPassword($result['id'], $password)) {
+							// Logging in with it proves the e-mail arrived; it becomes the password further on
+							$this->logger->info('User logged in with the password from a recovery e-mail');
+							$this->audit('user.password_reset', $result['username'], null, ['id' => $result['id'], 'username' => $result['username']]);
 							$authSuccess = true;
 						}
 					}
@@ -4092,6 +4140,10 @@ HTML;
 		if (!$this->loginNetworkCheck()) {
 			return false;
 		}
+		if ($this->config['disableRecoverPass']) {
+			$this->setAPIResponse('error', 'Password recovery is turned off', 403);
+			return false;
+		}
 		$email = $array['email'] ?? null;
 		if (!$email) {
 			$this->setAPIResponse('error', 'Email was not supplied', 422);
@@ -4101,7 +4153,7 @@ HTML;
 			$this->setAPIResponse('error', 'Email functionality is not enabled', 422);
 			return false;
 		}
-		// A reset replaces the password at once, so it is limited: per address, and 3 per 15 minutes for one e-mail
+		// Limited per address, and 3 per 15 minutes for one e-mail
 		if (!is_string($email)) {
 			$this->setAPIResponse('error', 'Email was not supplied', 422);
 			return false;
@@ -4115,10 +4167,10 @@ HTML;
 		$newPassword = $this->randString(12, '23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz');
 		$isUser = $this->getUserByEmail($email);
 		if ($isUser) {
-			$this->updateUserPassword($newPassword, $isUser['id']);
+			// The current password keeps working until someone logs in with the new one from the e-mail
+			$this->saveRecoveryPassword($isUser['id'], $newPassword);
 			$this->setLoggerChannel('User Management');
-			$this->logger->info('User Management Function - User: ' . $isUser['username'] . '\'s password was reset');
-			$this->audit('user.password_reset', $isUser['username'], null, ['id' => $isUser['id'], 'username' => $isUser['username']]);
+			$this->logger->info('User Management Function - User: ' . $isUser['username'] . ' was sent a recovery password');
 			if ($this->config['PHPMAILER-enabled']) {
 				$PhpMailer = new PhpMailer();
 				$emailTemplate = array(
@@ -4181,8 +4233,9 @@ HTML;
 				return false;
 			}
 		}
-		$throttleKeys = $this->throttleKeys('register');
-		if ($throttleKeys && $this->throttleWait($throttleKeys) > 0) {
+		// Behind an unknown proxy visitors cannot be told apart, so wrong tries are then counted for everyone together
+		$throttleKeys = $this->throttleKeys('register') ?: ['register:all'];
+		if ($this->throttleWait($throttleKeys) > 0) {
 			$this->setAPIResponse('error', 'Too many wrong registration passwords. Try again later.', 429);
 			return false;
 		}
@@ -4200,7 +4253,7 @@ HTML;
 				return false;
 			}
 		} else {
-			$this->throttleHit($throttleKeys);
+			$this->throttleHit($throttleKeys, $throttleKeys === ['register:all'] ? max(1, (int)$this->config['loginAttempts']) * 4 : null);
 			$this->logger->warning('Wrong Password');
 			$this->setAPIResponse('error', 'Registration Password was incorrect', 401);
 			return false;
@@ -4322,7 +4375,23 @@ HTML;
 				)
 			),
 		];
-		return $this->processQueries($response);
+		$updated = $this->processQueries($response);
+		if ($updated !== false) {
+			$this->forgetRecoveryPassword($id);
+			$this->revokeUserSessions($id);
+		}
+		return $updated;
+	}
+
+	/**
+	 * Ends a user's sessions after a password change, so a stolen login stops working; $keepToken stays valid
+	 */
+	private function revokeUserSessions($userId, $keepToken = null)
+	{
+		return $this->processQueries([[
+			'function' => 'query',
+			'query' => ['DELETE FROM tokens WHERE user_id = ? AND token != ?', (int)$userId, (string)$keepToken]
+		]]);
 	}
 
 	public function getUserTabsAndCategories($type = null)
@@ -4537,7 +4606,7 @@ HTML;
 
 	public function isApprovedRequest($method, $data)
 	{
-		$requesterToken = $this->getallheadersi()['token'] ?? ($_GET['apikey'] ?? false);
+		$requesterToken = $this->requestApiKey();
 		$apiKey = ($this->config['londerlandAPI']) ?? null;
 		if (isset($data['formKey'])) {
 			$formKey = $data['formKey'];
@@ -4915,8 +4984,10 @@ HTML;
 
 	public function checkKeys($tabInfo, $newData)
 	{
+		$newData = is_array($newData) ? $newData : [];
 		foreach ($newData as $k => $v) {
-			if (!array_key_exists($k, $tabInfo)) {
+			// Only plain values: the database library runs a list (["..."]) as raw SQL instead of storing it
+			if (!array_key_exists($k, $tabInfo) || !(is_scalar($v) || $v === null)) {
 				unset($newData[$k]);
 			}
 		}
@@ -5095,8 +5166,8 @@ HTML;
 							'function' => 'query',
 							'query' => array(
 								'UPDATE tabs set `order` = ? WHERE `id` = ?',
-								$order,
-								$id
+								(int)$order,
+								(int)$id
 							)
 						),
 					];
@@ -5230,8 +5301,8 @@ HTML;
 							'function' => 'query',
 							'query' => array(
 								'UPDATE categories set `order` = ? WHERE `id` = ?',
-								$order,
-								$id
+								(int)$order,
+								(int)$id
 							)
 						),
 					];
@@ -5395,7 +5466,7 @@ HTML;
 		return $this->processQueries($response);
 	}
 
-	// For API answers: user rows (one, a list, or a list under "users") without the password hash
+	// For API answers: user rows (one, a list, or a list under "users") without the password hash and the 2FA secret
 	public function withoutPasswordHashes($data)
 	{
 		if (!is_array($data) && !($data instanceof ArrayAccess)) {
@@ -5403,6 +5474,9 @@ HTML;
 		}
 		if (isset($data['password']) && isset($data['username'])) {
 			unset($data['password']);
+			if (isset($data['auth_service'])) {
+				$data['auth_service'] = $this->twoFAType($data['auth_service']) ?? 'internal';
+			}
 			return $data;
 		}
 		foreach ($data as $key => $value) {
@@ -5441,13 +5515,21 @@ HTML;
 		}
 		$user = $this->getUserById($id);
 		if ($user) {
+			$confirm = $array;
 			$array = $this->checkKeys($user, $array);
+			// Set by Londerland itself (id, group name) or through /2fa (auth_service), never through this endpoint
+			unset($array['id'], $array['group'], $array['auth_service']);
 		} else {
 			$this->setAPIResponse('error', 'User was not found', 404);
 			return false;
 		}
 		if ($user['group_id'] == 0 && $this->user['groupID'] !== 0) {
 			$this->setAPIResponse('error', 'Cannot update admin unless you are admin', 401);
+			return false;
+		}
+		// Whoever has the password or the email address (password recovery) has the account
+		$sensitive = array_key_exists('password', $array) || (array_key_exists('email', $array) && strcasecmp(trim((string)$array['email']), (string)$user['email']) !== 0);
+		if ($sensitive && (int)$id === (int)$this->user['userID'] && !$this->confirmIdentity($confirm)) {
 			return false;
 		}
 		if (array_key_exists('username', $array)) {
@@ -5507,8 +5589,12 @@ HTML;
 			}
 		}
 		if (array_key_exists('locked', $array)) {
-			//$this->setAPIResponse('error', 'Cannot use endpoint to unlock or lock user - please use /users/{id}/lock', 409);
-			//return false;
+			// Users unlock themselves with their password (/users/unlock), not by changing their own account
+			if (!$this->qualifyRequest(1)) {
+				$this->setAPIResponse('error', 'Cannot change your own lock', 401);
+				return false;
+			}
+			$array['locked'] = (int)$array['locked'] === 1 ? 1 : 0;
 		}
 		if (array_key_exists('password', $array)) {
 			if ($array['password'] == '') {
@@ -5533,6 +5619,10 @@ HTML;
 			$this->setAPIResponse('error', 'Cannot update register date', 409);
 			return false;
 		}
+		if (!$array) {
+			$this->setAPIResponse('error', 'Nothing to update', 422);
+			return false;
+		}
 		$response = [
 			array(
 				'function' => 'query',
@@ -5548,7 +5638,13 @@ HTML;
 		$this->setLoggerChannel('User Management');
 		$this->logger->info('Updated User Info for [' . $user['username'] . ']');
 		$this->audit('user.update', $user['username'], ['changed' => array_values(array_diff($this->auditChangedKeys($user, $array), ['password'])), 'password' => array_key_exists('password', $array) ? 'changed' : null]);
-		return $this->processQueries($response);
+		$updated = $this->processQueries($response);
+		if ($updated !== false && array_key_exists('password', $array)) {
+			$this->forgetRecoveryPassword($id);
+			// Whoever changes their own password stays logged in here; every other session has to log in again
+			$this->revokeUserSessions($id, (int)$id === (int)$this->user['userID'] ? ($this->user['token'] ?? null) : null);
+		}
+		return $updated;
 	}
 
 	public function deleteUser($id)
@@ -5575,6 +5671,7 @@ HTML;
 		$this->logger->info('Deleted User [' . $userInfo['username'] . ']');
 		$this->audit('user.delete', $userInfo['username'], ['email' => $userInfo['email']]);
 		$this->revokeTokensByUserId($id);
+		$this->forgetOIDCIdentities($id);
 		$this->setAPIResponse('success', 'User deleted', 204);
 		return $this->processQueries($response);
 	}

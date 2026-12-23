@@ -97,8 +97,8 @@ trait AuditFunctions
 			return ['id' => $this->user['userID'], 'username' => $this->user['username']];
 		}
 		// The API key (Settings > System Settings > Main) acts as an admin without an account
-		$token = $this->getallheadersi()['token'] ?? ($_GET['apikey'] ?? '');
-		if ($token !== '' && $token === ($this->config['londerlandAPI'] ?? null)) {
+		$token = $this->requestApiKey();
+		if ($this->isApiKey($token)) {
 			return ['id' => null, 'username' => 'API key'];
 		}
 		return ['id' => null, 'username' => $this->user['username'] ?? 'Guest'];

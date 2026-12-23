@@ -5,6 +5,7 @@ function get_page_wizard($Londerland)
 	if (!$Londerland) {
 		$Londerland = new Londerland();
 	}
+	$Londerland->announceSetupCode();
 	$suggestedDirectory = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . $Londerland->random_ascii_string(10) . DIRECTORY_SEPARATOR;
 	$mysqliDisabled = extension_loaded('mysqli') ? '' : 'disabled';
 	$mysqliLabel = extension_loaded('mysqli') ? '' : ' [PHP module not installed]';
@@ -13,6 +14,7 @@ function get_page_wizard($Londerland)
     (function() {
         // Field rules per step; empty optional fields are skipped like formValidation did
         const wizardRules = {
+            setupCode: { required: "The setup code is required" },
             username: { required: "The username is required", length: [3, 30, "The username must be more than 2 and less than 30 characters long"], regexp: [/^[a-zA-Z0-9_\.\@]+$/, "The username can only consist of alphabetical, number, at sign, dot and underscore"] },
             license: { regexp: [/^[a-zA-Z0-9_\.]+$/, "Please choose a license"] },
             email: { required: "The email address is required", email: "The input is not a valid email address" },
@@ -201,6 +203,14 @@ function get_page_wizard($Londerland)
                                             <p lang="en">Business has Media items hidden</p>
                                         </div>
                                     </div>
+                                </div>
+                                <div class="form-group">
+                                    <label for="form-setupCode" lang="en">Setup Code</label>
+                                    <div class="input-group">
+                                        <div class="input-group-text"><i class="ti-lock"></i></div>
+                                        <input type="text" class="form-control" name="setupCode" id="form-setupCode" autocomplete="off" spellcheck="false">
+                                    </div>
+                                    <small class="text-muted"><span lang="en">Shows that the server is yours. Find it in the container log, on the Docker host:</span> <code>docker logs londerland 2&gt;&amp;1 | grep "Setup code"</code></small>
                                 </div>
                                 <div class="form-group">
                                     <label for="license" lang="en">Install Type</label>
