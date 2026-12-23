@@ -103,8 +103,14 @@ function apiGateAllows($Londerland, $method, $path)
 	if (!$Londerland->hasDB()) {
 		return true;
 	}
+	// a locked account only reaches the lock screen (and the public routes) until it is unlocked
+	$locked = !empty($Londerland->user['loggedin']) && ($Londerland->user['locked'] ?? 0) == 1
+		&& !$Londerland->isApiKey($Londerland->getallheadersi()['token'] ?? ($_GET['apikey'] ?? false));
 	// logged in, or the API key
-	if ($Londerland->getUserLevel() < 999) {
+	if (!$locked && $Londerland->getUserLevel() < 999) {
+		return true;
+	}
+	if ($locked && in_array($method . ' ' . rtrim($path, '/'), array('GET /page/lockscreen', 'POST /users/unlock', 'POST /users/lock'), true)) {
 		return true;
 	}
 	foreach ($GLOBALS['publicRoutes'] as $route) {
@@ -112,7 +118,7 @@ function apiGateAllows($Londerland, $method, $path)
 			return true;
 		}
 	}
-	if ($method !== 'GET') {
+	if ($locked || $method !== 'GET') {
 		return false;
 	}
 	foreach (($Londerland->getUserTabsAndCategories('tabs') ?: []) as $tab) {

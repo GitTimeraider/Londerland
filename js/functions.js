@@ -6098,7 +6098,7 @@ function oAuthLoginNeededCheck(type = "OAuth") {
     });
 }
 function ipInfoSpan(ip) {
-  return '<span class="ipInfo mouse">' + ip + "</span>";
+  return '<span class="ipInfo mouse">' + auditLogEscape(ip) + "</span>";
 }
 function exportLogs() {
   const query = "api/v2/log/0?filter=NONE&pageSize=1000&offset=0";
@@ -6149,27 +6149,19 @@ function formatLogDetails(details) {
   let m = moment.tz(details.datetime + "Z", activeInfo.timezone);
   details.datetime = moment(m).format("LLL");
   let items = "";
-  items += `<li><div class="bg-inverse"><i class="mdi mdi-calendar-text text-white"></i></div> ${details.datetime}<span class="text-muted" lang="en">Date</span></li>`;
-  items += `<li><div class="bg-warning"><i class="mdi mdi-robot text-white"></i></div> ${details.trace_id}<span class="text-muted" lang="en">Trace ID</span></li>`;
-  items += `<li><div class="bg-primary"><i class="mdi mdi-account-box-outline text-white"></i></div> ${details.username}<span class="text-muted" lang="en">User</span></li>`;
-  items += `<li><div class="bg-info"><i class="mdi mdi-function text-white"></i></div> ${details.channel}<span class="text-muted" lang="en">Function</span></li>`;
-  items += `<li><div class="bg-success"><i class="mdi mdi-language-php text-white"></i></div> ${details.file}<code>#L${details.line}</code><span class="text-muted" lang="en">File</span></li>`;
+  items += `<li><div class="bg-inverse"><i class="mdi mdi-calendar-text text-white"></i></div> ${auditLogEscape(details.datetime)}<span class="text-muted" lang="en">Date</span></li>`;
+  items += `<li><div class="bg-warning"><i class="mdi mdi-robot text-white"></i></div> ${auditLogEscape(details.trace_id)}<span class="text-muted" lang="en">Trace ID</span></li>`;
+  items += `<li><div class="bg-primary"><i class="mdi mdi-account-box-outline text-white"></i></div> ${auditLogEscape(details.username)}<span class="text-muted" lang="en">User</span></li>`;
+  items += `<li><div class="bg-info"><i class="mdi mdi-function text-white"></i></div> ${auditLogEscape(details.channel)}<span class="text-muted" lang="en">Function</span></li>`;
+  items += `<li><div class="bg-success"><i class="mdi mdi-language-php text-white"></i></div> ${auditLogEscape(details.file)}<code>#L${auditLogEscape(details.line)}</code><span class="text-muted" lang="en">File</span></li>`;
   let items2 = "";
   items2 +=
     Object.keys(details.context).length > 0
-      ? `<div class="sl-item"><div class="sl-left bg-inverse"> <i class="mdi mdi-code-json"></i></div><div class="sl-right"><div class="p-t-10 desc" lang="en">Context</div></div><pre class="m-5 fc-scroller">${JSON.stringify(
-          details.context,
-          null,
-          5
-        )}</pre></div>`
+      ? `<div class="sl-item"><div class="sl-left bg-inverse"> <i class="mdi mdi-code-json"></i></div><div class="sl-right"><div class="p-t-10 desc" lang="en">Context</div></div><pre class="m-5 fc-scroller">${auditLogEscape(JSON.stringify(details.context, null, 5))}</pre></div>`
       : "";
   items2 +=
     typeof details.errors !== "undefined"
-      ? `<div class="sl-item"><div class="sl-left bg-danger"> <i class="mdi mdi-code-braces"></i></div><div class="sl-right"><div class="p-t-10 desc" lang="en">Errors</div></div><pre class="m-5 fc-scroller">${JSON.stringify(
-          details.errors,
-          null,
-          5
-        )}</pre></div>`
+      ? `<div class="sl-item"><div class="sl-left bg-danger"> <i class="mdi mdi-code-braces"></i></div><div class="sl-right"><div class="p-t-10 desc" lang="en">Errors</div></div><pre class="m-5 fc-scroller">${auditLogEscape(JSON.stringify(details.errors, null, 5))}</pre></div>`
       : "";
   var div = `
 		<div class="col-xl-12">
@@ -6180,7 +6172,7 @@ function formatLogDetails(details) {
         )}</span></div>
 				<div class="card-wrapper collapse show">
 					<div class="card-body bg-org">
-						<h3>${details.message}</h3>
+						<h3>${auditLogEscape(details.message)}</h3>
 						<div class="white-box">
 							<ul class="feeds">
 								${items}

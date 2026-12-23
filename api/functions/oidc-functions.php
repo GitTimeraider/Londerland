@@ -344,49 +344,119 @@ trait OIDCFunctions
 		return 3;
 	}
 
+	/* ===== which provider account belongs to which Londerland user =====
+	 * The provider's "sub" never changes and cannot be chosen by the user, unlike a username. It is stored on the first
+	 * login, and from then on only that provider account opens the Londerland user.
+	 */
+	private function oidcIdentitiesExist()
+	{
+		if ($this->config['driver'] == 'sqlite3') {
+			$query = ["SELECT `name` FROM `sqlite_master` WHERE `type` = 'table' AND `name` = %s", 'oidc_identities'];
+		} else {
+			$query = ['SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s', (string)$this->config['dbName'], 'oidc_identities'];
+		}
+		return (bool)$this->processQueries([['function' => 'fetchSingle', 'query' => $query]]);
+	}
+
+	private function findOIDCUser($issuer, $subject)
+	{
+		if (!$this->oidcIdentitiesExist()) {
+			return null;
+		}
+		$identities = $this->processQueries([['function' => 'fetchAll', 'query' => ['SELECT * FROM `oidc_identities` WHERE `subject` = ?', $subject]]]) ?: [];
+		foreach ($identities as $identity) {
+			// compared here as well, because MySQL ignores upper and lower case
+			if ((string)$identity['subject'] === $subject && (string)$identity['issuer'] === $issuer) {
+				return $this->getUserById($identity['user_id']) ?: null;
+			}
+		}
+		return null;
+	}
+
+	private function rememberOIDCUser($issuer, $subject, $userId)
+	{
+		if (!$this->oidcIdentitiesExist()) {
+			$this->processQueries([['function' => 'query', 'query' => 'CREATE TABLE `oidc_identities` (
+				`id`	INTEGER PRIMARY KEY AUTOINCREMENT UNIQUE,
+				`issuer`	TEXT,
+				`subject`	TEXT,
+				`user_id`	INTEGER
+			);']]);
+		}
+		return $this->processQueries([['function' => 'query', 'query' => ['INSERT INTO [oidc_identities]', [
+			'issuer' => $issuer,
+			'subject' => $subject,
+			'user_id' => (int)$userId,
+		]]]]) !== false;
+	}
+
+	// The user already belongs to another account of this provider
+	private function oidcUserTaken($issuer, $userId)
+	{
+		return $this->oidcIdentitiesExist() && $this->processQueries([['function' => 'fetchSingle', 'query' => ['SELECT `id` FROM `oidc_identities` WHERE `user_id` = ? AND `issuer` = ?', (int)$userId, $issuer]]]);
+	}
+
+	// Called when a user is deleted
+	public function forgetOIDCIdentities($userId)
+	{
+		if ($this->oidcIdentitiesExist()) {
+			$this->processQueries([['function' => 'query', 'query' => ['DELETE FROM `oidc_identities` WHERE `user_id` = ?', (int)$userId]]]);
+		}
+	}
+
 	/**
 	 * Create or link user from OIDC claims
 	 */
 	public function createOrLinkOIDCUser($provider, $userInfo, $oidcGroups)
 	{
-		$email = $userInfo['email'] ?? '';
-		$username = $userInfo['preferred_username'] ?? $userInfo['name'] ?? $userInfo['sub'] ?? '';
-		$image = $userInfo['picture'] ?? '';
-		if (empty($username)) {
-			$this->setLoggerChannel('OIDC')->warning('No username available from OIDC claims');
+		$text = function ($claim) use ($userInfo) {
+			return is_scalar($userInfo[$claim] ?? null) ? trim((string)$userInfo[$claim]) : '';
+		};
+		$subject = $text('sub');
+		$issuer = (string)($this->getOIDCDiscovery($provider)['issuer'] ?? '');
+		$email = $text('email');
+		// Stored the same way as every other username, which is shown in pages as it is
+		$username = $this->sanitizeUserString($text('preferred_username') ?: ($text('name') ?: $subject));
+		$image = $text('picture');
+		$image = preg_match('/^https?:\/\//i', $image) ? $this->sanitizeUserString($image) : '';
+		if ($subject === '' || $issuer === '') {
+			$this->setLoggerChannel('OIDC')->warning('The provider sent no subject (sub) or issuer');
 			return null;
 		}
 		$groupId = $this->mapOIDCGroupToLonderland($oidcGroups);
-		$group = $this->getGroupById($groupId);
+		$group = $this->getGroupByGroupId($groupId);
 		$groupName = $group['group'] ?? 'User';
-		// Check if user exists by username
-		$existingUser = $this->getUserByUsername($username);
+		$existingUser = $this->findOIDCUser($issuer, $subject);
+		if (!$existingUser) {
+			// First login of this provider account. A username alone proves nothing, as people can often choose it at the
+			// provider; an address the provider marks as not verified could be anyone's
+			$emailVerified = $email !== '' && (!array_key_exists('email_verified', $userInfo) || filter_var($userInfo['email_verified'], FILTER_VALIDATE_BOOLEAN));
+			$match = $emailVerified ? $this->getUserByEmail($email) : null;
+			if ($match && !$this->config['oidcLinkExistingUsers'] && mb_strtolower((string)$match['username']) !== mb_strtolower($username)) {
+				$match = null;
+			}
+			if ($match && $this->oidcUserTaken($issuer, $match['id'])) {
+				$this->setLoggerChannel('OIDC')->warning('User is already linked to another account of this provider: ' . $match['username']);
+				$match = null;
+			}
+			if ($match) {
+				if (!$this->rememberOIDCUser($issuer, $subject, $match['id'])) {
+					return null;
+				}
+				$existingUser = $match;
+				$this->setLoggerChannel('OIDC')->info('Linked existing user: ' . $existingUser['username']);
+			}
+		}
 		if ($existingUser) {
 			// auth_service holds the 2FA setting (type::secret), so OIDC must not touch it; only the group may change
-			$updates = [];
 			if ($this->config['oidcUpdateGroupsOnLogin']) {
-				$updates['group_id'] = $groupId;
-				$updates['group'] = $groupName;
+				$this->updateUserById($existingUser['id'], ['group_id' => $groupId, 'group' => $groupName]);
 			}
-			$this->updateUserById($existingUser['id'], $updates);
-			$this->setLoggerChannel('OIDC')->info('Linked existing user: ' . $username);
 			return $existingUser;
 		}
-		// Check if user exists by email and linking is enabled
-		// An address the provider marks as not verified could be anyone's, so it does not open an existing account
-		$emailVerified = !array_key_exists('email_verified', $userInfo) || filter_var($userInfo['email_verified'], FILTER_VALIDATE_BOOLEAN);
-		if (!empty($email) && $emailVerified && $this->config['oidcLinkExistingUsers']) {
-			$existingUser = $this->getUserByEmail($email);
-			if ($existingUser) {
-				$updates = [];
-				if ($this->config['oidcUpdateGroupsOnLogin']) {
-					$updates['group_id'] = $groupId;
-					$updates['group'] = $groupName;
-				}
-				$this->updateUserById($existingUser['id'], $updates);
-				$this->setLoggerChannel('OIDC')->info('Linked user by email: ' . $email);
-				return $existingUser;
-			}
+		if ($username === '' || $this->usernameTaken($username, $email !== '' ? $email : $username)) {
+			$this->setLoggerChannel('OIDC')->warning('Not logged in: a user with this username or email exists, but the provider did not confirm the same email address for it: ' . $username);
+			return null;
 		}
 		// Create new user if auto-create is enabled
 		if (!$this->config['oidcAutoCreateUsers']) {
@@ -408,7 +478,8 @@ trait OIDCFunctions
 		try {
 			$this->db->query('INSERT INTO [users]', $userInfo);
 			$this->setLoggerChannel('OIDC')->info('Created new OIDC user: ' . $username);
-			return $this->getUserByUsername($username);
+			$user = $this->getUserByUsername($username);
+			return $user && $this->rememberOIDCUser($issuer, $subject, $user['id']) ? $user : null;
 		} catch (Exception $e) {
 			$this->setLoggerChannel('OIDC')->error($e);
 			return null;
@@ -453,7 +524,7 @@ trait OIDCFunctions
 		// Create or link user
 		$user = $this->createOrLinkOIDCUser($provider, $userInfo, $groups);
 		if (!$user) {
-			$this->setAPIResponse('error', 'Failed to create or link user', 500);
+			$this->setAPIResponse('error', 'Your account could not be linked to a Londerland user. Ask your admin to check the Londerland log.', 403);
 			return false;
 		}
 		// Create Londerland token

@@ -10,6 +10,15 @@ trait AuthFunctions
 	// LDAP connection settings for the configured hosts (the first host's port is used for all of them)
 	public function ldapConfig()
 	{
+		// With SSL/TLS on, the server has to show a certificate from a trusted CA (the system's, or LDAP CA File)
+		$tlsOptions = [LDAP_OPT_X_TLS_REQUIRE_CERT => LDAP_OPT_X_TLS_ALLOW];
+		if ($this->config['ldapVerifyCert'] ?? true) {
+			$tlsOptions = [LDAP_OPT_X_TLS_REQUIRE_CERT => LDAP_OPT_X_TLS_DEMAND, LDAP_OPT_X_TLS_CACERTFILE => $this->config['ldapCaFile'] ?: $this->getCert()];
+		}
+		// OpenLDAP builds its TLS settings from the global options, so options on the connection alone can be ignored
+		foreach ($tlsOptions as $option => $value) {
+			ldap_set_option(null, $option, $value);
+		}
 		$ldapHosts = [];
 		$ldapPort = 389;
 		foreach (explode(',', $this->config['authBackendHost']) as $i => $value) {
@@ -32,10 +41,8 @@ trait AuthFunctions
 			'use_starttls' => (bool)$this->config['ldapTLS'],
 			'version' => 3,
 			'timeout' => 5,
-			'options' => [
-				// See: http://php.net/ldap_set_option
-				LDAP_OPT_X_TLS_REQUIRE_CERT => LDAP_OPT_X_TLS_ALLOW
-			]
+			// See: http://php.net/ldap_set_option
+			'options' => $tlsOptions
 		];
 	}
 

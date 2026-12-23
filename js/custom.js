@@ -1546,17 +1546,17 @@ $(document).on("keyup", "#authBackendHostPrefix-input, #authBackendHostSuffix-in
 
 //IP INFO
 $(document).on('click', ".ipInfo", function(){
-	londerlandAPI2('GET','api/v2/ip/'+$(this).text()).done(function(data) {
+	londerlandAPI2('GET','api/v2/ip/'+encodeURIComponent($(this).text())).done(function(data) {
 		try {
 			let response = data.response.data;
-			var region = (typeof response.region == 'undefined') ? ' N/A' : response.region;
-			var ip = (typeof response.ip == 'undefined') ? ' N/A' : response.ip;
-			var hostname = (typeof response.hostname == 'undefined') ? ' N/A' : response.hostname;
-			var loc = (typeof response.loc == 'undefined') ? ' N/A' : response.loc;
-			var org = (typeof response.org == 'undefined') ? ' N/A' : response.org;
-			var city = (typeof response.city == 'undefined') ? ' N/A' : response.city;
-			var country = (typeof response.country == 'undefined') ? ' N/A' : response.country;
-			var phone = (typeof response.phone == 'undefined') ? ' N/A' : response.phone;
+			var region = (typeof response.region == 'undefined') ? ' N/A' : auditLogEscape(response.region);
+			var ip = (typeof response.ip == 'undefined') ? ' N/A' : auditLogEscape(response.ip);
+			var hostname = (typeof response.hostname == 'undefined') ? ' N/A' : auditLogEscape(response.hostname);
+			var loc = (typeof response.loc == 'undefined') ? ' N/A' : auditLogEscape(response.loc);
+			var org = (typeof response.org == 'undefined') ? ' N/A' : auditLogEscape(response.org);
+			var city = (typeof response.city == 'undefined') ? ' N/A' : auditLogEscape(response.city);
+			var country = (typeof response.country == 'undefined') ? ' N/A' : auditLogEscape(response.country);
+			var phone = (typeof response.phone == 'undefined') ? ' N/A' : auditLogEscape(response.phone);
 			var div = '<div class="row">' +
 				'<div class="col-xl-12">' +
 				'<div class="white-box">' +

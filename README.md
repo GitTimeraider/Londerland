@@ -236,6 +236,28 @@ Two ways back in:
    Reload the login page; no restart is needed. When OIDC works again, turn it back on under
    **Settings > System Settings > SSO > OIDC Global > Auto-Redirect to OIDC**.
 
+### How OIDC accounts are linked to users
+
+On someone's first OIDC login, Londerland links their provider account to the Londerland user with the same **email address**.
+A matching username alone is not enough, because people can often choose their own username at the provider. After that first
+login the link is fixed: a later change of username or email at the provider does not matter.
+
+If a login ends with *Your account could not be linked*, a user with that username or email already exists, but the provider
+did not confirm the same address. Give both accounts the same email, and make sure the provider does not send
+`email_verified: false` (some Authentik versions do by default; change it in the email scope mapping).
+
+### LDAP with SSL or TLS
+
+Londerland refuses an LDAP server whose certificate is not trusted. For a self-signed certificate or your own CA, put the CA
+certificate (PEM) in the data folder, for example `londerland-data/config/ldap-ca.pem`, and enter
+`/var/www/html/data/config/ldap-ca.pem` under **Settings > System Settings > Main > Authentication > LDAP CA File**.
+The certificate must be valid for the host name you use. If LDAP is your only way to log in and nobody can get in after an
+update, turn the check off on the Docker host until the CA file is in place:
+
+```bash
+docker exec londerland sed -i -e "/'ldapVerifyCert'/d" -e "s/^return \[$/return [\n'ldapVerifyCert' => false,/" /var/www/html/data/config/config.php
+```
+
 ### Lost authenticator (2FA bypass code)
 
 If a user with two-factor authentication (Google Authenticator) loses their authenticator, they log in with their username and

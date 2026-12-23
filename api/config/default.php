@@ -13,6 +13,8 @@ return [
 	'ldapBindPassword' => '',
 	'ldapSSL' => false,
 	'ldapTLS' => false,
+	'ldapVerifyCert' => true,
+	'ldapCaFile' => '',
 	'authBaseDN' => '',
 	'ldapType' => '1',
 	'logo' => 'plugins/images/londerland/londerland-logo-h.png',

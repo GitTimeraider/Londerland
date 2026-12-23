@@ -685,8 +685,8 @@ class Londerland
 			return false;
 		}
 		try {
-			$options = array('verify' => false);
-			$response = \WpOrg\Requests\Requests::get('https://ipinfo.io/' . $ip . '/?token=ddd0c072ad5021', array(), $options);
+			$options = array('verify' => $this->getCert());
+			$response = \WpOrg\Requests\Requests::get('https://ipinfo.io/' . rawurlencode($ip) . '/?token=ddd0c072ad5021', array(), $options);
 			if ($response->success) {
 				$api = json_decode($response->body, true);
 				$this->setResponse(200, null, $api);
@@ -2632,7 +2632,9 @@ HTML;
 				$this->settingsOption('html', null, ['class' => 'ldapAuth switchAuth', 'label' => 'Account DN', 'html' => '<span id="accountDN" class="ldapAuth switchAuth">' . $this->config['authBackendHostPrefix'] . 'TestAcct' . $this->config['authBackendHostSuffix'] . '</span>']),
 				$this->settingsOption('blank', null, ['class' => 'ldapAuth switchAuth']),
 				$this->settingsOption('switch', 'ldapSSL', ['class' => 'ldapAuth switchAuth', 'label' => 'Enable LDAP SSL', 'help' => 'This will enable the use of SSL for LDAP connections']),
-				$this->settingsOption('switch', 'ldapSSL', ['class' => 'ldapAuth switchAuth', 'label' => 'Enable LDAP TLS', 'help' => 'This will enable the use of TLS for LDAP connections']),
+				$this->settingsOption('switch', 'ldapTLS', ['class' => 'ldapAuth switchAuth', 'label' => 'Enable LDAP TLS', 'help' => 'This will enable the use of TLS for LDAP connections']),
+				$this->settingsOption('switch', 'ldapVerifyCert', ['class' => 'ldapAuth switchAuth', 'label' => 'Verify LDAP Certificate', 'help' => 'With SSL or TLS on, refuse an LDAP server whose certificate is not trusted. For a self-signed certificate or your own CA, fill in the CA file below']),
+				$this->settingsOption('input', 'ldapCaFile', ['class' => 'ldapAuth switchAuth', 'label' => 'LDAP CA File', 'placeholder' => '/var/www/html/data/config/ldap-ca.pem', 'help' => 'Optional: path inside the container of the certificate (PEM) that signed the certificate of your LDAP server. Empty = the certificates every system trusts']),
 				$this->settingsOption('test', 'ldap', ['class' => 'ldapAuth switchAuth']),
 				$this->settingsOption('test', '', ['label' => 'Test Login', 'class' => 'ldapAuth switchAuth', 'text' => 'Test Login', 'attr' => 'onclick="showLDAPLoginTest()"']),
 			],
@@ -2800,7 +2802,7 @@ HTML;
 				$this->settingsOption('url', 'oidcAutoRedirectLogoutUrl', ['label' => 'Custom Logout URL', 'help' => 'Redirect to this URL after logout (e.g., OIDC provider logout endpoint)']),
 				$this->settingsOption('blank'),
 				$this->settingsOption('switch', 'oidcAutoCreateUsers', ['label' => 'Auto-Create Users', 'help' => 'Automatically create users on first OIDC login']),
-				$this->settingsOption('switch', 'oidcLinkExistingUsers', ['label' => 'Link Existing Users', 'help' => 'Link OIDC accounts to existing Londerland users by email']),
+				$this->settingsOption('switch', 'oidcLinkExistingUsers', ['label' => 'Link Existing Users', 'help' => 'On the first OIDC login, link to the existing Londerland user with the same email. The provider must not mark that email as unverified. When off, both the username and the email have to match']),
 				$this->settingsOption('switch', 'oidcUpdateGroupsOnLogin', ['label' => 'Update Groups on Login', 'help' => 'Re-sync group membership from OIDC on each login']),
 				$this->settingsOption('select', 'oidcDefaultGroupId', ['label' => 'Default Group', 'help' => 'Group assigned to new OIDC users if no mapping matches', 'options' => $this->groupSelect()]),
 				$this->settingsOption('blank'),
@@ -3736,8 +3738,8 @@ HTML;
 							If this was you, please ignore this email.<br /><br />
 							If this wasn\'t you, please change your password and revoke all tokens.<br /><br />
 							<b>Details:</b><br/ >
-							IP: ' . $this->userIP() . '<br />
-							Browser: ' . $_SERVER ['HTTP_USER_AGENT'] . '<br />
+							IP: ' . htmlspecialchars($this->userIP()) . '<br />
+							Browser: ' . htmlspecialchars((string)($_SERVER['HTTP_USER_AGENT'] ?? '')) . '<br />
 							',
 						'subject' => 'We noticed a login attempt to your account on a new device.',
 						'user' => $result['username'],
@@ -4092,6 +4094,10 @@ HTML;
 		if (!$this->loginNetworkCheck()) {
 			return false;
 		}
+		if ($this->config['disableRecoverPass']) {
+			$this->setAPIResponse('error', 'Password recovery is turned off', 403);
+			return false;
+		}
 		$email = $array['email'] ?? null;
 		if (!$email) {
 			$this->setAPIResponse('error', 'Email was not supplied', 422);
@@ -4322,7 +4328,22 @@ HTML;
 				)
 			),
 		];
-		return $this->processQueries($response);
+		$updated = $this->processQueries($response);
+		if ($updated !== false) {
+			$this->revokeUserSessions($id);
+		}
+		return $updated;
+	}
+
+	/**
+	 * Ends a user's sessions after a password change, so a stolen login stops working; $keepToken stays valid
+	 */
+	private function revokeUserSessions($userId, $keepToken = null)
+	{
+		return $this->processQueries([[
+			'function' => 'query',
+			'query' => ['DELETE FROM tokens WHERE user_id = ? AND token != ?', (int)$userId, (string)$keepToken]
+		]]);
 	}
 
 	public function getUserTabsAndCategories($type = null)
@@ -4915,8 +4936,10 @@ HTML;
 
 	public function checkKeys($tabInfo, $newData)
 	{
+		$newData = is_array($newData) ? $newData : [];
 		foreach ($newData as $k => $v) {
-			if (!array_key_exists($k, $tabInfo)) {
+			// Only plain values: the database library runs a list (["..."]) as raw SQL instead of storing it
+			if (!array_key_exists($k, $tabInfo) || !(is_scalar($v) || $v === null)) {
 				unset($newData[$k]);
 			}
 		}
@@ -5095,8 +5118,8 @@ HTML;
 							'function' => 'query',
 							'query' => array(
 								'UPDATE tabs set `order` = ? WHERE `id` = ?',
-								$order,
-								$id
+								(int)$order,
+								(int)$id
 							)
 						),
 					];
@@ -5230,8 +5253,8 @@ HTML;
 							'function' => 'query',
 							'query' => array(
 								'UPDATE categories set `order` = ? WHERE `id` = ?',
-								$order,
-								$id
+								(int)$order,
+								(int)$id
 							)
 						),
 					];
@@ -5442,6 +5465,8 @@ HTML;
 		$user = $this->getUserById($id);
 		if ($user) {
 			$array = $this->checkKeys($user, $array);
+			// Set by Londerland itself (id, group name) or through /2fa (auth_service), never through this endpoint
+			unset($array['id'], $array['group'], $array['auth_service']);
 		} else {
 			$this->setAPIResponse('error', 'User was not found', 404);
 			return false;
@@ -5507,8 +5532,12 @@ HTML;
 			}
 		}
 		if (array_key_exists('locked', $array)) {
-			//$this->setAPIResponse('error', 'Cannot use endpoint to unlock or lock user - please use /users/{id}/lock', 409);
-			//return false;
+			// Users unlock themselves with their password (/users/unlock), not by changing their own account
+			if (!$this->qualifyRequest(1)) {
+				$this->setAPIResponse('error', 'Cannot change your own lock', 401);
+				return false;
+			}
+			$array['locked'] = (int)$array['locked'] === 1 ? 1 : 0;
 		}
 		if (array_key_exists('password', $array)) {
 			if ($array['password'] == '') {
@@ -5533,6 +5562,10 @@ HTML;
 			$this->setAPIResponse('error', 'Cannot update register date', 409);
 			return false;
 		}
+		if (!$array) {
+			$this->setAPIResponse('error', 'Nothing to update', 422);
+			return false;
+		}
 		$response = [
 			array(
 				'function' => 'query',
@@ -5548,7 +5581,12 @@ HTML;
 		$this->setLoggerChannel('User Management');
 		$this->logger->info('Updated User Info for [' . $user['username'] . ']');
 		$this->audit('user.update', $user['username'], ['changed' => array_values(array_diff($this->auditChangedKeys($user, $array), ['password'])), 'password' => array_key_exists('password', $array) ? 'changed' : null]);
-		return $this->processQueries($response);
+		$updated = $this->processQueries($response);
+		if ($updated !== false && array_key_exists('password', $array)) {
+			// Whoever changes their own password stays logged in here; every other session has to log in again
+			$this->revokeUserSessions($id, (int)$id === (int)$this->user['userID'] ? ($this->user['token'] ?? null) : null);
+		}
+		return $updated;
 	}
 
 	public function deleteUser($id)
@@ -5575,6 +5613,7 @@ HTML;
 		$this->logger->info('Deleted User [' . $userInfo['username'] . ']');
 		$this->audit('user.delete', $userInfo['username'], ['email' => $userInfo['email']]);
 		$this->revokeTokensByUserId($id);
+		$this->forgetOIDCIdentities($id);
 		$this->setAPIResponse('success', 'User deleted', 204);
 		return $this->processQueries($response);
 	}
