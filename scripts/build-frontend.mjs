@@ -31,7 +31,6 @@ const assets = [
 	['moment-timezone/builds/moment-timezone-with-data-10-year-range.min.js', 'moment/moment-timezone-with-data-10-year-range.min.js'],
 	// es5.js is the minified build without the polyfills that bundled.js carries for old browsers
 	['bowser/es5.js', 'bowser/bowser.min.js'],
-	['js-cookie/dist/js.cookie.min.js', 'js-cookie/js.cookie.min.js'],
 	['arrive/minified/arrive.min.js', 'arrive/arrive.min.js'],
 	['vanilla-lazyload/dist/lazyload.min.js', 'vanilla-lazyload/lazyload.min.js'],
 	['ace-builds/src-min-noconflict', 'ace'],
@@ -43,7 +42,6 @@ const assets = [
 	['sweetalert2/dist/sweetalert2.all.min.js', 'sweetalert2/sweetalert2.all.min.js'],
 	['alertifyjs/build/alertify.min.js', 'alertifyjs/alertify.min.js'],
 	['alertifyjs/build/css', 'alertifyjs/css'],
-	['tinycolor2/dist/tinycolor-min.js', 'tinycolor2/tinycolor-min.js'],
 	['@simonwep/pickr/dist/pickr.min.js', 'pickr/pickr.min.js'],
 	['@simonwep/pickr/dist/themes/nano.min.css', 'pickr/nano.min.css'],
 	['dropzone/dist/dropzone-min.js', 'dropzone/dropzone-min.js'],
