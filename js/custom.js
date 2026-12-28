@@ -46,7 +46,6 @@ $(document).ready(function () {
 
             if (width < 768) {
                 body.addClass('content-wrapper');
-                $(".sidebar-nav").css("overflow-x", "visible").parent().css("overflow", "visible");
             } else {
                 body.removeClass('content-wrapper');
             }
