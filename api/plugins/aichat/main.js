@@ -16,6 +16,9 @@
 		defaultModel: null,
 		prefs: { default_model: null, system_prompt: '', send_on_enter: true, web_tools: true },
 		webTools: false, // admin lets the model use the web by itself; the Web button turns it off and on per user
+		privacyDefault: false, // admin's default for privacy mode; the user's own (prefs.privacy) goes first
+		privacySkip: [], // models that always get the real values
+		newPrivacy: null, // shield button on a chat that does not exist yet; null = the default
 		pending: [], // attachments waiting to be sent: { id, name, mime, kind, uploading, localUrl }
 		controller: null, // AbortController of the running answer
 		watchTimer: null, // checks on an answer the server writes for a chat opened later (see watchGenerating)
@@ -314,6 +317,99 @@
 			.attr('title', on ? t('The AI may search and read web pages by itself. Click to turn off') : t('The AI does not use the web by itself. Click to turn on'));
 	}
 
+	// Privacy mode of the open chat, or of the new chat that starts with the next message
+	function privacyOn() {
+		if (state.chat) {
+			return !!state.chat.privacy;
+		}
+		if (state.newPrivacy !== null) {
+			return state.newPrivacy;
+		}
+		return state.prefs.privacy ? state.prefs.privacy === 'on' : state.privacyDefault;
+	}
+
+	function updatePrivacyButton() {
+		const on = privacyOn();
+		const skipped = on && state.privacySkip.includes(currentModel());
+		$panel
+			.find('.aichat-toggle-privacy')
+			.toggleClass('active', on && !skipped)
+			.toggleClass('aichat-privacy-skipped', skipped)
+			.attr('aria-pressed', String(on))
+			.attr(
+				'title',
+				skipped
+					? t('Privacy mode is on, but the admin lets this model see the real values. Web searches and image prompts still hide them')
+					: on
+						? t('Privacy mode is on: passwords, keys, addresses and names are hidden from the AI. Click to turn off for this chat')
+						: t('Privacy mode is off: the AI gets everything as you write it. Click to turn on for this chat')
+			);
+		const pictures = on && !skipped && !state.imageOn && state.pending.some((file) => file.kind === 'image');
+		$panel.find('.aichat-privacy-pictures').prop('hidden', !pictures);
+	}
+
+	async function togglePrivacy() {
+		const on = !privacyOn();
+		if (!state.chat) {
+			state.newPrivacy = on;
+			updatePrivacyButton();
+			return;
+		}
+		const chat = state.chat;
+		if (!on && chat.messages.length && !(await confirmDialog(t('Turn off privacy mode for this chat?'), t('The earlier messages of this chat are sent along with your next question, then with the real values.'), t('Turn off')))) {
+			return;
+		}
+		chat.privacy = on;
+		updatePrivacyButton();
+		try {
+			await api('PUT', 'chats/' + chat.id, { privacy: on });
+		} catch (error) {
+			chat.privacy = !on;
+			updatePrivacyButton();
+			notify(error.message);
+		}
+	}
+
+	// "What the AI sees": the conversation as it is sent, with the hidden values marked
+	async function openPrivacyView() {
+		if (!state.chat || !state.chat.messages.length) {
+			notify(t('Send a message first; there is nothing to show yet.'), 'info');
+			return;
+		}
+		const $body = $panel.find('.aichat-privacy-body').html('<i class="fa fa-spinner fa-pulse"></i>');
+		$panel.find('.aichat-privacy-overlay').addClass('show');
+		let view;
+		try {
+			view = (await api('GET', 'chats/' + state.chat.id + '/privacy')).data;
+		} catch (error) {
+			$panel.find('.aichat-privacy-overlay').removeClass('show');
+			notify(error.message);
+			return;
+		}
+		const intro = !view.on
+			? t('Privacy mode is off for this chat: everything is sent as it is.')
+			: view.skipped
+				? t('The admin lets this model see the real values, so everything is sent to it as it is.')
+				: view.hidden
+					? t('This is what goes along with your next question. Marked words are placeholders: point at one to see the real value, or click it to swap. Something private you can still read here was not recognised; add it to "Always hide" under Settings.')
+					: t('Nothing private was recognised in this chat, so it is sent as it is. Add words to "Always hide" under Settings to hide them.');
+		const roles = { system: t('Instructions'), user: t('You'), assistant: t('AI') };
+		$body.html(
+			`<p>${escapeHtml(intro)}</p>` +
+				view.messages
+					.map(
+						(msg) => `<div class="aichat-privacy-message"><strong>${escapeHtml(roles[msg.role] || msg.role)}</strong><div>${msg.parts
+							.map((part) =>
+								Array.isArray(part)
+									? `<button type="button" class="aichat-privacy-value" title="${escapeHtml(part[1])}" data-other="${escapeHtml(part[1])}">${escapeHtml(part[0])}</button>`
+									: escapeHtml(part)
+							)
+							.join('')}${msg.shortened ? `<em> [${escapeHtml(t('shortened here, the AI gets all of it'))}]</em>` : ''}</div>${msg.images ? `<em><i class="fa fa-image me-1"></i>${msg.images} ${escapeHtml(t('picture(s), sent as they are'))}</em>` : ''}</div>`
+					)
+					.join('')
+		);
+	}
+
 	function imagesAvailable() {
 		return activeInfo.plugins.includes['AICHAT-images-include'] === true;
 	}
@@ -431,6 +527,7 @@
 								${retentionDays() ? `<li><a class="dropdown-item aichat-keep" href="#"><i class="fa fa-bookmark-o fa-fw me-2"></i><span>${escapeHtml(t('Keep permanently'))}</span></a></li>` : ''}
 								<li><a class="dropdown-item aichat-move" href="#"><i class="fa fa-folder-o fa-fw me-2"></i>${escapeHtml(t('Move to folder'))}</a></li>
 								${shareAllowed() ? `<li><a class="dropdown-item aichat-share" href="#"><i class="fa fa-share-alt fa-fw me-2"></i>${escapeHtml(t('Share'))}</a></li>` : ''}
+								<li><a class="dropdown-item aichat-privacy-view" href="#"><i class="fa fa-shield fa-fw me-2"></i>${escapeHtml(t('What the AI sees'))}</a></li>
 								<li><a class="dropdown-item aichat-export-md" href="#"><i class="fa fa-file-text-o fa-fw me-2"></i>${escapeHtml(t('Export as Markdown'))}</a></li>
 								<li><a class="dropdown-item aichat-export-json" href="#"><i class="fa fa-file-code-o fa-fw me-2"></i>${escapeHtml(t('Export as JSON'))}</a></li>
 								<li><hr class="dropdown-divider"></li>
@@ -444,6 +541,7 @@
 					<div class="aichat-composer">
 						<div class="aichat-composer-box">
 							<div class="aichat-attachments aichat-pending"></div>
+							<div class="aichat-privacy-pictures" hidden><i class="fa fa-exclamation-triangle me-1"></i>${escapeHtml(t('Privacy mode cannot hide what is visible in a picture.'))}</div>
 							<textarea class="aichat-input" rows="1" placeholder="${escapeHtml(t('Send a message'))}" enterkeyhint="${touchTyping() ? 'enter' : 'send'}"></textarea>
 							<div class="aichat-composer-row">
 								<div>
@@ -452,6 +550,7 @@
 									${searchAvailable() ? `<button type="button" class="aichat-tool-toggle aichat-toggle-search" aria-pressed="false" title="${escapeHtml(t('Search the web before answering'))}"><i class="fa fa-globe"></i><span>${escapeHtml(t('Search'))}</span></button>` : ''}
 									<button type="button" class="aichat-tool-toggle aichat-toggle-web" aria-pressed="true" style="display: none" title="${escapeHtml(t('Let the AI search and read web pages by itself when it needs to'))}"><i class="fa fa-compass"></i><span>${escapeHtml(t('Web'))}</span></button>
 									${imagesAvailable() ? `<button type="button" class="aichat-tool-toggle aichat-toggle-image" aria-pressed="false" title="${escapeHtml(t('Create an image from your message'))}"><i class="fa fa-image"></i><span>${escapeHtml(t('Image'))}</span></button>` : ''}
+									<button type="button" class="aichat-tool-toggle aichat-toggle-privacy" aria-pressed="false"><i class="fa fa-shield"></i><span>${escapeHtml(t('Privacy'))}</span></button>
 									<span class="aichat-hint"></span>
 								</div>
 								<button type="button" class="aichat-send" title="${escapeHtml(t('Send'))}" disabled><i class="fa fa-arrow-up"></i></button>
@@ -465,6 +564,15 @@
 							<div class="aichat-share-body"></div>
 							<div class="d-flex justify-content-end gap-2 mt-3">
 								<button type="button" class="btn btn-secondary btn-sm aichat-share-close">${escapeHtml(t('Close'))}</button>
+							</div>
+						</div>
+					</div>
+					<div class="aichat-overlay aichat-privacy-overlay">
+						<div class="aichat-dialog aichat-dialog-wide" role="dialog" aria-label="${escapeHtml(t('What the AI sees'))}">
+							<h4>${escapeHtml(t('What the AI sees'))}</h4>
+							<div class="aichat-privacy-body"></div>
+							<div class="d-flex justify-content-end gap-2 mt-3">
+								<button type="button" class="btn btn-secondary btn-sm aichat-privacy-close">${escapeHtml(t('Close'))}</button>
 							</div>
 						</div>
 					</div>
@@ -482,6 +590,18 @@
 							<div class="form-check form-switch mb-3">
 								<input class="form-check-input aichat-pref-enter" type="checkbox" role="switch" id="aichat-pref-enter">
 								<label class="form-check-label" for="aichat-pref-enter">${escapeHtml(t('Enter sends the message (Shift+Enter for a new line)'))}</label>
+							</div>
+							<div class="form-group">
+								<label for="aichat-pref-privacy">${escapeHtml(t('Privacy mode for new chats'))}</label>
+								<select id="aichat-pref-privacy" class="form-select aichat-pref-privacy"></select>
+							</div>
+							<div class="form-group">
+								<label for="aichat-pref-always">${escapeHtml(t('Privacy mode: always hide (names, domains, a street; one per line or separated by commas)'))}</label>
+								<textarea id="aichat-pref-always" class="form-control aichat-pref-always" rows="2" maxlength="8000"></textarea>
+							</div>
+							<div class="form-group">
+								<label for="aichat-pref-never">${escapeHtml(t('Privacy mode: never hide'))}</label>
+								<textarea id="aichat-pref-never" class="form-control aichat-pref-never" rows="2" maxlength="8000"></textarea>
 							</div>
 							<div class="form-group aichat-usage" hidden>
 								<div class="d-flex align-items-center justify-content-between mb-1">
@@ -532,6 +652,8 @@
 			state.defaultModel = data.defaultModel;
 			state.prefs = data.prefs;
 			state.webTools = !!data.webTools;
+			state.privacyDefault = !!(data.privacy && data.privacy.default);
+			state.privacySkip = (data.privacy && data.privacy.skip) || [];
 			updateWebButton();
 			buildModelSelect();
 			updateHint();
@@ -688,6 +810,7 @@
 	}
 
 	function updateDefaultStar() {
+		updatePrivacyButton();
 		const isDefault = currentModel() && currentModel() === state.prefs.default_model;
 		$panel
 			.find('.aichat-set-default')
@@ -873,6 +996,7 @@
 	function showWelcome() {
 		detachAnswer();
 		state.chat = null;
+		state.newPrivacy = null;
 		state.pending = [];
 		renderPending();
 		setModel(preferredModel());
@@ -1005,6 +1129,15 @@
 		return notices.map((n) => `<div class="aichat-answer-notice"><i class="fa fa-exclamation-triangle me-2"></i>${escapeHtml(t(n))}</div>`).join('');
 	}
 
+	// Under an answer in privacy mode: how many values were hidden; a click shows what was sent
+	function privacyHtml(privacy) {
+		if (!privacy || privacy.skipped) {
+			return '';
+		}
+		const text = privacy.hidden ? privacy.hidden + ' ' + (privacy.hidden === 1 ? t('value hidden from the AI') : t('values hidden from the AI')) : t('Privacy mode: nothing to hide');
+		return `<button type="button" class="aichat-privacy-chip aichat-privacy-view" title="${escapeHtml(t('What the AI sees'))}"><i class="fa fa-shield me-1"></i>${escapeHtml(text)}</button>`;
+	}
+
 	function messageHtml(msg, isLast) {
 		const classes = ['aichat-message', msg.role];
 		if (isLast) {
@@ -1028,6 +1161,7 @@
 				body += `<div class="aichat-generated-list">${images.map(generatedImageHtml).join('')}</div>`;
 			}
 			body += sourcesHtml(meta.sources, meta.searches);
+			body += privacyHtml(meta.privacy);
 		} else if (msg.role === 'error') {
 			body += `<div class="aichat-bubble"><i class="fa fa-exclamation-triangle me-2"></i>${escapeHtml(msg.content)}</div>`;
 		} else if (msg.content) {
@@ -1231,7 +1365,7 @@
 		if (state.chat) {
 			return state.chat;
 		}
-		const chat = (await api('POST', 'chats', { model: currentModel() })).data;
+		const chat = (await api('POST', 'chats', { model: currentModel(), privacy: privacyOn() })).data;
 		chat.messages = [];
 		state.chat = chat;
 		state.chats.unshift(chat);
@@ -1275,7 +1409,7 @@
 			notify(error.message);
 			return;
 		}
-		const body = { model: currentModel(), content: content, files: files, search: state.searchOn, image: state.imageOn };
+		const body = { model: currentModel(), content: content, files: files, search: state.searchOn, image: state.imageOn, privacy: !!chat.privacy };
 		if (options.regenerate) {
 			body.regenerate = true;
 			const previous = chat.messages.slice().reverse().find((m) => m.role === 'assistant');
@@ -1530,6 +1664,7 @@
 
 	function renderPending() {
 		$panel.find('.aichat-pending').html(state.pending.map((file) => attachmentHtml(file, true)).join(''));
+		updatePrivacyButton();
 		updateSendState();
 	}
 
@@ -1930,6 +2065,7 @@
 			$body.html(`
 				<p>${escapeHtml(t('Anyone with the link can read this chat, without logging in. The link shows the questions and answers as they are now; later messages are not added.'))}</p>
 				<p class="aichat-share-note"><i class="fa fa-eye-slash me-1"></i>${escapeHtml(t('Not shared: attached files and pictures, your custom instructions, the AI\'s reasoning and your name.'))}</p>
+				${state.chat && state.chat.privacy ? `<p class="aichat-share-note"><i class="fa fa-exclamation-triangle me-1"></i>${escapeHtml(t('Privacy mode only hides values from the AI: the shared page shows the real ones.'))}</p>` : ''}
 				<div class="form-group">
 					<label for="aichat-share-days">${escapeHtml(t('The link works for'))}</label>
 					<select id="aichat-share-days" class="form-select form-select-sm aichat-share-days">
@@ -2011,6 +2147,13 @@
 		$select.val(state.prefs.default_model || '');
 		$panel.find('.aichat-pref-prompt').val(state.prefs.system_prompt || '');
 		$panel.find('.aichat-pref-enter').prop('checked', state.prefs.send_on_enter !== false);
+		$panel
+			.find('.aichat-pref-privacy')
+			.empty()
+			.append($('<option value="">').text(t('Server default') + ' (' + (state.privacyDefault ? t('on') : t('off')) + ')'), $('<option value="on">').text(t('On')), $('<option value="off">').text(t('Off')))
+			.val(state.prefs.privacy || '');
+		$panel.find('.aichat-pref-always').val(state.prefs.privacy_always || '');
+		$panel.find('.aichat-pref-never').val(state.prefs.privacy_never || '');
 		$panel.find('.aichat-settings-overlay').addClass('show');
 		if (usageVisible()) {
 			$panel.find('.aichat-usage').prop('hidden', false);
@@ -2148,6 +2291,9 @@
 					default_model: $panel.find('.aichat-pref-model').val() || null,
 					system_prompt: $panel.find('.aichat-pref-prompt').val(),
 					send_on_enter: $panel.find('.aichat-pref-enter').prop('checked'),
+					privacy: $panel.find('.aichat-pref-privacy').val() || null,
+					privacy_always: $panel.find('.aichat-pref-always').val(),
+					privacy_never: $panel.find('.aichat-pref-never').val(),
 				})
 			).data;
 			$panel.find('.aichat-settings-overlay').removeClass('show');
@@ -2433,6 +2579,18 @@
 			}
 			updateWebButton();
 		});
+		$panel.on('click', '.aichat-toggle-privacy', togglePrivacy);
+		$panel.on('click', '.aichat-privacy-view', function (e) {
+			e.preventDefault();
+			openPrivacyView();
+		});
+		$panel.on('click', '.aichat-privacy-close', function () {
+			$panel.find('.aichat-privacy-overlay').removeClass('show');
+		});
+		$panel.on('click', '.aichat-privacy-value', function () {
+			const shown = $(this).text();
+			$(this).text($(this).attr('data-other')).attr({ 'data-other': shown, title: shown }).toggleClass('real');
+		});
 		$panel.on('click', '.aichat-toggle-search, .aichat-toggle-image', function () {
 			const isSearch = $(this).hasClass('aichat-toggle-search');
 			if (isSearch) {
@@ -2446,6 +2604,7 @@
 					state.searchOn = false;
 				}
 			}
+			updatePrivacyButton();
 			$panel.find('.aichat-toggle-search').toggleClass('active', state.searchOn).attr('aria-pressed', String(state.searchOn));
 			$panel.find('.aichat-toggle-image').toggleClass('active', state.imageOn).attr('aria-pressed', String(state.imageOn));
 			$panel
@@ -2533,6 +2692,8 @@
 			}
 			if ($panel.find('.aichat-settings-overlay').hasClass('show')) {
 				$panel.find('.aichat-settings-overlay').removeClass('show');
+			} else if ($panel.find('.aichat-privacy-overlay').hasClass('show')) {
+				$panel.find('.aichat-privacy-overlay').removeClass('show');
 			} else if (!$('.swal2-container').length) {
 				closeChat();
 			}

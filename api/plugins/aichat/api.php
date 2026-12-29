@@ -108,6 +108,7 @@ $app->get('/plugins/aichat/models', function ($request, $response, $args) {
 				'defaultModel' => trim($AiChat->config['AICHAT-defaultModel']) ?: null,
 				'prefs' => $AiChat->_aiChatGetPrefs(),
 				'webTools' => (bool)$AiChat->config['AICHAT-searchAuto'],
+				'privacy' => $AiChat->_aiChatPrivacyInfo($models['models']),
 			];
 		}
 	}
@@ -229,6 +230,17 @@ $app->get('/plugins/aichat/files/{id}', function ($request, $response, $args) {
 				->withHeader('Content-Disposition', ($inline ? 'inline' : 'attachment') . '; filename="' . addcslashes($file['name'], '"\\') . '"')
 				->withHeader('X-Content-Type-Options', 'nosniff')
 				->withHeader('Cache-Control', 'private, max-age=86400');
+		}
+	}
+	return aiChatJsonResponse($response);
+});
+// "What the AI sees": the conversation as it is sent with the next question, with the hidden values marked
+$app->get('/plugins/aichat/chats/{id}/privacy', function ($request, $response, $args) {
+	$AiChat = new AiChat();
+	if ($AiChat->_aiChatAccess($request)) {
+		$preview = $AiChat->_aiChatPrivacyPreview($args['id']);
+		if ($preview !== false) {
+			$GLOBALS['api']['response']['data'] = $preview;
 		}
 	}
 	return aiChatJsonResponse($response);

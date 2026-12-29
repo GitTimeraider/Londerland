@@ -1110,3 +1110,71 @@ body.aichat-enabled .toast-container.bottom-0.end-0 {
   color: var(--aichat-muted) !important;
   font-size: 12px;
 }
+
+/* Privacy mode: shield button, note under an answer, "What the AI sees" */
+.aichat-tool-toggle.aichat-privacy-skipped {
+  color: var(--aichat-accent);
+  border-style: dashed;
+  border-color: var(--aichat-accent);
+}
+.aichat-privacy-pictures {
+  padding: 4px 6px 0;
+  color: var(--aichat-muted);
+  font-size: 12px;
+}
+.aichat-privacy-chip {
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 2px 9px;
+  color: var(--aichat-muted);
+  background: transparent;
+  border: 1px solid var(--aichat-border);
+  border-radius: 11px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.aichat-privacy-chip:hover {
+  color: var(--aichat-text);
+}
+.aichat-dialog-wide {
+  width: min(760px, 100%);
+}
+.aichat-privacy-body {
+  color: var(--aichat-text);
+}
+.aichat-privacy-body > p {
+  color: var(--aichat-muted);
+  font-size: 12px;
+}
+.aichat-privacy-message {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  background: var(--aichat-surface);
+  border: 1px solid var(--aichat-border);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.aichat-privacy-message > strong {
+  color: var(--aichat-muted);
+  font-size: 11px;
+}
+.aichat-privacy-message > div {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.aichat-privacy-value {
+  padding: 0 4px;
+  color: var(--aichat-user-text);
+  background: var(--aichat-accent);
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.aichat-privacy-value.real {
+  color: var(--aichat-text);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--aichat-danger);
+}
