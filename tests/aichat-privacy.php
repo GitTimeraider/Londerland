@@ -51,6 +51,7 @@ $hidden = [
 	'bearer' => ['curl -H "Authorization: Bearer abcdef0123456789abcdef"', ['abcdef0123456789abcdef']],
 	'sentence' => ['My password is Tr0ub4dor&3. Is that ok?', ['Tr0ub4dor']],
 	'short names, ! at the end' => ['And who about PW=test123! .. DBPASS:lekkeryoh!! en wachtwoord is test12344!', ['test123', 'lekkeryoh', 'test12344', '!']],
+	'any word before pass' => ['DATAPASS:lolol5344! ... DataPass=lolol5345! NASPW:lolol5346! mijnpass is lolol5347!', ['lolol']],
 	'ordinary word as password' => ['PW:welkom en userpass=zomer, ww=konijn', ['welkom', 'zomer', 'konijn']],
 	'dutch' => ['wachtwoord: Geheim123 werkt niet', ['Geheim123']],
 	'github' => ['ghp_' . str_repeat('aB3', 12), ['ghp_aB3']],
@@ -102,7 +103,7 @@ $kept = [
 	'10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 are private', 'git clone git@github.com:foo/bar.git', 'me@example.com',
 	'the admin user', 'johnny and smithhome', 'commit 3c526771f0aa', 'user-friendly host-header name-server', 'order 1234 5678 9012 3456',
 	'192.168.99.1 keepme@mail.org', 'https://github.com/foo/bar?tab=readme', 'ünïcödé 日本語 🙂', '00:00:00:00:00:00',
-	'compass: north, bypass=true, www.example.com, pw: the short form of password', 'password:required|min:8',
+	'compass:north1 bypass=proxy1 encompass:area51 overpass:route66 underpass=tunnel1, www.example.com, pw: the short form of password', 'password:required|min:8',
 	'http://localhost:8080/a:b@c', "SECRET_KEY = config('SECRET_KEY')",
 ];
 foreach ($kept as $text) {

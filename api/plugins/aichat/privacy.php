@@ -17,8 +17,9 @@ class AiChatPrivacy
 	private const CODE = '[a-hj-km-np-z2-9]{6}';
 	// names that identify nobody and would also hit ordinary words
 	private const GENERIC = ['admin', 'administrator', 'root', 'user', 'users', 'guest', 'test', 'demo', 'default', 'owner', 'server', 'docker', 'plex', 'media', 'home', 'family', 'system', 'support', 'service', 'local', 'localhost', 'londerland', 'www', 'api', 'null', 'none', 'true', 'false', 'unknown'];
-	// what a password-like setting is called; "tokens" and "max_tokens" are not among them
-	private const KEYWORD = '(?:passw(?:or)?d|passwort|kennwort|wachtwoord|contrase(?:ñ|n)a|passphrase|(?<![a-z])(?:db|sql|mysql|root|admin|user|login|smtp|mail|wifi|my)?(?:pass|pw)|(?<![a-z])ww|pincode|pwd|secret[_-]?key(?:[_-]base)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|preshared[_-]?key|encryption[_-]?key|auth[_-]?key|signing[_-]?key|master[_-]?key|credentials?)\d*';
+	// what a password-like setting is called, with anything in front of it (DATAPASS, but not compass or bypass);
+	// "tokens" and "max_tokens" are not among them
+	private const KEYWORD = '(?:passw(?:or)?d|passwort|kennwort|wachtwoord|contrase(?:ñ|n)a|passphrase|(?<!com|by|tres|sur|over|under|im)pass|pw|(?<![a-z])ww|pincode|pwd|secret[_-]?key(?:[_-]base)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|preshared[_-]?key|encryption[_-]?key|auth[_-]?key|signing[_-]?key|master[_-]?key|credentials?)\d*';
 	// keys that are recognised by their own form, wherever they are
 	private const SECRET_FORMS = [
 		'-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----(?:(?!-----).)*+(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----)?',
@@ -351,7 +352,7 @@ class AiChatPrivacy
 			return $this->notSecret($m[2]) || preg_match('/^\d{1,6}$/', $m[2]) ? $m[0] : $m[1] . $this->secret($m[2]);
 		}, $text);
 		// "my password is hunter2"
-		$text = $this->replace('/\b(' . self::KEYWORD . '[ \t]+(?:is|was|ist|war|to|naar)[ \t:]+["\'`]?)([^\s"\'`\x02]{4,300}+)/iu', function ($m) {
+		$text = $this->replace('/(' . self::KEYWORD . '[ \t]+(?:is|was|ist|war|to|naar)[ \t:]+["\'`]?)([^\s"\'`\x02]{4,300}+)/iu', function ($m) {
 			$value = rtrim($m[2], '.,?;:)');
 			return !$this->looksSecret($value) || $this->notSecret($value) ? $m[0] : $m[1] . $this->secret($value) . substr($m[2], strlen($value));
 		}, $text);
