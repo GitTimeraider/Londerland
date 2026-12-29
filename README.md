@@ -522,6 +522,7 @@ Notes:
 - **Keep permanently** per chat when the admin set a retention period. A chat moved into a folder is kept automatically.
 - Editing a question, answering again, and copying. When the AI fails or gives an empty answer, the chat asks once more by itself; if that fails too, the error stays in the chat with an **Answer again** button, and the unanswered question is not sent along with your next one.
 - Personal instructions sent with every chat.
+- **Privacy** button (shield): passwords, keys, addresses and names are hidden from the AI, see [Privacy mode](#privacy-mode).
 - Usage limits of the OmniRoute connections under **Settings**, with a bar per limit and when it resets (if the admin turned this on).
 - A "Thinking" section for reasoning models.
 - **Search** button (globe): the web is searched first. The answer cites its sources as clickable [1], [2] links, with a list of sources under it.
@@ -532,6 +533,50 @@ Notes:
   when you make it: no attached files or pictures, no custom instructions, no reasoning and not your name. **Update with
   new messages** makes a new link with the chat as it is now (the old link stops), and **Stop sharing** turns it off.
   Deleting the chat also stops the link. Search engines are asked not to index shared chats.
+
+### Privacy mode
+
+With privacy mode on, AI Chat replaces private values by placeholders before anything leaves your server, and puts the
+real values back in the answer. You write `DB_PASSWORD=hunter22 on 192.168.1.20`, the AI gets
+`DB_PASSWORD=SECRET_k7q2m9 on 192.168.204.20`, and you read the real password and address in its answer.
+
+| Hidden | Details |
+|---|---|
+| Passwords, API keys, tokens, private keys | Known key formats, and values next to a name such as `password`, `token` or `api_key` in `.env`, YAML, JSON, XML, URLs and commands. A password found once is hidden everywhere in the chat |
+| What Londerland knows | Usernames of its accounts (of 4 letters or more; shorter ones only where they are used as a login), the domain you open Londerland with (and its subdomains), internal host names of your tabs (`nas.lan`), saved passwords and keys, and your own public IP addresses |
+| Usernames, where they are used as a login | After a word such as `username`, `user=` or `login:`, and in `ssh jan@nas`, `/home/jan`, `C:\Users\jan`, `https://jan:...@host` and similar. `jan 2026` stays as it is. Standard accounts such as `admin`, `root` and `postgres` stay readable |
+| Addresses and numbers | Private IPv4 and IPv6 addresses, MAC addresses (the manufacturer part stays), email addresses, IBANs and card numbers |
+| Your own words | Names, a street, other domains: **Always hide** |
+
+Fake IP addresses keep the structure of your network: devices in the same subnet stay together and `.1` is still `.1`.
+
+**Turning it on**
+
+- For everyone: in Londerland, open **Settings > Plugins > Active**, click the settings icon of **AI Chat**, open
+  **Privacy** and turn on **Privacy Mode On by Default** (off after installing). Here you can also list models that may see
+  the real values, such as models on your own server, and words to always or never hide.
+- For yourself: in the chat window, open **Settings** and choose **Privacy mode for new chats**.
+- Per chat: the **Privacy** button (shield) in the chat box turns it on or off, whatever the default is. Turning it off
+  in a chat with messages asks first, because those go along with the real values from then on.
+
+**What the AI sees** in the chat's ⋮ menu, or a click on "values hidden from the AI here" under an answer, shows the
+conversation exactly as it is sent. The number counts that question (with its files) and answer, not the whole chat.
+
+Good to know:
+
+- It hides what it recognises. "My neighbour Peter is ill" is sent as it is, unless Peter is under **Always hide**. Phone
+  numbers are not recognised, and text visible in a picture cannot be hidden. Only a model on your own server keeps
+  everything at home.
+- A username found as a login is hidden everywhere in the AI's own earlier answers, but in your messages only where it is a
+  login: in "why can't jan log in?" the AI does see `jan`. Put it under **Always hide** to hide it everywhere.
+- Chats are stored with the real values, and shared links and exports show them.
+- Web searches leave the private values out. When the AI opens a web page, a real value is only filled in for the host name
+  (your own domain or address), or when you typed that exact address yourself, so a web page cannot trick the AI into
+  giving away a password.
+- When something cannot be processed, the question is not sent.
+
+With privacy mode on or off, your username is not sent along, and the location, camera and other hidden details are
+removed from pictures (JPEG, PNG and WebP).
 
 The API key stays on the Londerland server and is never sent to browsers. Chats and uploads are stored per user
 (uploads in `data/aichat`, readable only through Londerland's API).

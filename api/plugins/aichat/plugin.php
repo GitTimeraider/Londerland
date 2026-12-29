@@ -17,6 +17,9 @@ $GLOBALS['plugins']['AI Chat'] = array( // Plugin Name
 	'homepage' => false // Is plugin for use on homepage? true or false
 );
 
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'imagemeta.php';
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'privacy.php';
+
 /**
  * Chat with any OpenAI-compatible (/v1/chat/completions) server for logged in users.
  * The browser only talks to these routes; the API key never leaves the server.
@@ -45,6 +48,13 @@ class AiChat extends Londerland
 	private $live = null;
 	private $liveWritten = 0;
 	private $liveStopChecked = 0;
+	/** Privacy mode of the chat being answered (AiChatPrivacy), or null when it is off */
+	private $privacy = null;
+	/** Whether the chat model gets placeholders; false for models that skip privacy mode (web search and images still do) */
+	private $privacyModel = false;
+	private $privacyUserTexts = [];
+	private $privacyDefault = null;
+	private $fileTexts = [];
 	// A web page with less text than this (or one that asks for JavaScript) is read again with the JavaScript reader
 	private const MIN_PAGE_TEXT = 400;
 	// Exception code for links the chat may not read at all; those are never handed to the JavaScript reader either
@@ -158,7 +168,8 @@ class AiChat extends Londerland
 				`created`	DATETIME,
 				`updated`	DATETIME,
 				`summary`	LONGTEXT,
-				`summary_until`	INTEGER DEFAULT 0
+				`summary_until`	INTEGER DEFAULT 0,
+				`privacy`	INTEGER
 			);',
 			'AICHAT-messages' => 'CREATE TABLE `AICHAT-messages` (
 				`id`	INTEGER PRIMARY KEY AUTOINCREMENT UNIQUE,
@@ -191,7 +202,10 @@ class AiChat extends Londerland
 				`default_model`	TEXT,
 				`system_prompt`	TEXT,
 				`send_on_enter`	INTEGER DEFAULT 1,
-				`web_tools`	INTEGER DEFAULT 1
+				`web_tools`	INTEGER DEFAULT 1,
+				`privacy`	TEXT,
+				`privacy_always`	TEXT,
+				`privacy_never`	TEXT
 			);',
 			// Public read-only links: a copy of the questions and answers when the link was made (see _aiChatShareCreate)
 			'AICHAT-shares' => 'CREATE TABLE `AICHAT-shares` (
@@ -231,6 +245,15 @@ class AiChat extends Londerland
 		}
 		if (!$this->_aiChatColumnExists('AICHAT-chats', 'folder_id')) {
 			$this->processQueries([['function' => 'query', 'query' => 'ALTER TABLE `AICHAT-chats` ADD `folder_id` INTEGER']]);
+		}
+		// Privacy mode: per chat (null = chat from before privacy mode, follows the default) and the user's own settings
+		if (!$this->_aiChatColumnExists('AICHAT-chats', 'privacy')) {
+			$this->processQueries([['function' => 'query', 'query' => 'ALTER TABLE `AICHAT-chats` ADD `privacy` INTEGER']]);
+		}
+		foreach (['privacy', 'privacy_always', 'privacy_never'] as $column) {
+			if (!$this->_aiChatColumnExists('AICHAT-prefs', $column)) {
+				$this->processQueries([['function' => 'query', 'query' => 'ALTER TABLE `AICHAT-prefs` ADD `' . $column . '` TEXT']]);
+			}
 		}
 	}
 
@@ -450,6 +473,47 @@ class AiChat extends Londerland
 				),
 			),
 			'Groups' => $groupSettings,
+			'Privacy' => array(
+				array(
+					'type' => 'html',
+					'override' => 12,
+					'label' => 'Privacy mode',
+					'html' => '<p lang="en">In a chat with privacy mode on, passwords, keys, tokens, email addresses, local IP and MAC addresses, bank and card numbers, and the usernames, domain and saved keys of this Londerland are replaced by placeholders before anything is sent to the AI, the search engine or the image server. The answer shows the real values again. What the AI sees (in the chat\'s menu) shows exactly what is sent.</p><p lang="en">It hides what it recognises: other personal details in ordinary sentences, and text in pictures, are still sent.</p>'
+				),
+				array(
+					'type' => 'switch',
+					'name' => 'AICHAT-privacyDefault',
+					'label' => 'Privacy Mode On by Default',
+					'help' => 'For new chats, and for chats from before privacy mode existed. Users can choose their own default under Settings in the chat window, and turn it on or off per chat with the shield button.',
+					'value' => $this->config['AICHAT-privacyDefault']
+				),
+				array(
+					'type' => 'input',
+					'name' => 'AICHAT-privacySkipModels',
+					'label' => 'Models Without Privacy Mode',
+					'value' => $this->config['AICHAT-privacySkipModels'],
+					'placeholder' => 'llama3*, qwen*',
+					'help' => 'Comma separated model IDs that always get the real values, for models that run on your own server. A * works as wildcard. Web searches and image prompts still hide them.'
+				),
+				array(
+					'type' => 'textbox',
+					'name' => 'AICHAT-privacyAlways',
+					'label' => 'Always Hide',
+					'value' => $this->config['AICHAT-privacyAlways'],
+					'placeholder' => 'my-other-domain.com, Rabbit Hole Lane 7',
+					'help' => 'Words, names or domains to hide for every user, separated by commas or one per line. A domain also covers its subdomains. Users can add their own under Settings in the chat window.',
+					'attr' => 'rows="3"'
+				),
+				array(
+					'type' => 'textbox',
+					'name' => 'AICHAT-privacyNever',
+					'label' => 'Never Hide',
+					'value' => $this->config['AICHAT-privacyNever'],
+					'placeholder' => 'alice, 192.168.1.1',
+					'help' => 'Values that stay readable for every user, for example a username that is also an ordinary word.',
+					'attr' => 'rows="3"'
+				),
+			),
 			'Web Search' => array(
 				array(
 					'type' => 'select',
@@ -999,9 +1063,11 @@ class AiChat extends Londerland
 	}
 
 	/**
-	 * Plain JSON request to the upstream server: [httpCode, decodedBody, errorText]
+	 * Plain JSON request to the upstream server: [httpCode, decodedBody, errorText]. In privacy mode the caller hides
+	 * the texts it sends (_aiChatHide), before shortening them; the answer gets its real values back here unless
+	 * $reveal is false.
 	 */
-	private function _aiChatRequest($method, $path, $body = null, $timeout = 30)
+	private function _aiChatRequest($method, $path, $body = null, $timeout = 30, $reveal = true)
 	{
 		$curl = $this->_aiChatCurl($this->_aiChatUrl($path), $timeout);
 		curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
@@ -1017,7 +1083,10 @@ class AiChat extends Londerland
 		}
 		$decoded = json_decode($raw, true);
 		if ($code < 200 || $code >= 300) {
-			return [$code, $decoded, $this->_aiChatUpstreamError($decoded, $raw, $code)];
+			return [$code, $decoded, $this->_aiChatReveal($this->_aiChatUpstreamError($decoded, $raw, $code))];
+		}
+		if ($reveal && is_string($decoded['choices'][0]['message']['content'] ?? null)) {
+			$decoded['choices'][0]['message']['content'] = $this->_aiChatReveal($decoded['choices'][0]['message']['content']);
 		}
 		return [$code, $decoded, null];
 	}
@@ -1333,6 +1402,10 @@ class AiChat extends Londerland
 			'send_on_enter' => isset($prefs['send_on_enter']) ? (bool)$prefs['send_on_enter'] : true,
 			// The web button in the chat box: may the model search and read pages by itself
 			'web_tools' => isset($prefs['web_tools']) ? (bool)$prefs['web_tools'] : true,
+			// privacy mode for new chats: on, off, or null for the admin's default
+			'privacy' => in_array($prefs['privacy'] ?? null, ['on', 'off'], true) ? $prefs['privacy'] : null,
+			'privacy_always' => $prefs['privacy_always'] ?? '',
+			'privacy_never' => $prefs['privacy_never'] ?? '',
 		];
 	}
 
@@ -1351,7 +1424,18 @@ class AiChat extends Londerland
 		if (array_key_exists('web_tools', $data)) {
 			$prefs['web_tools'] = filter_var($data['web_tools'], FILTER_VALIDATE_BOOLEAN);
 		}
+		if (array_key_exists('privacy', $data)) {
+			$prefs['privacy'] = in_array($data['privacy'], ['on', 'off'], true) ? $data['privacy'] : null;
+		}
+		foreach (['privacy_always', 'privacy_never'] as $list) {
+			if (array_key_exists($list, $data)) {
+				$prefs[$list] = mb_substr((string)$data[$list], 0, 8000);
+			}
+		}
 		$row = [
+			'privacy' => $prefs['privacy'],
+			'privacy_always' => $prefs['privacy_always'],
+			'privacy_never' => $prefs['privacy_never'],
 			'default_model' => $prefs['default_model'],
 			'system_prompt' => $prefs['system_prompt'],
 			'send_on_enter' => $prefs['send_on_enter'] ? 1 : 0,
@@ -1376,6 +1460,7 @@ class AiChat extends Londerland
 			'pinned' => (bool)$chat['pinned'],
 			'keep' => (bool)($chat['keep'] ?? false),
 			'folder_id' => !empty($chat['folder_id']) ? (int)$chat['folder_id'] : null,
+			'privacy' => $this->_aiChatPrivate($chat),
 			'created' => $this->_aiChatIsoDate($chat['created']),
 			'updated' => $this->_aiChatIsoDate($chat['updated']),
 		];
@@ -1513,6 +1598,7 @@ class AiChat extends Londerland
 				'title' => mb_substr($title, 0, 200),
 				'model' => $this->_aiChatPickModel($data['model'] ?? null),
 				'pinned' => 0,
+				'privacy' => (isset($data['privacy']) ? filter_var($data['privacy'], FILTER_VALIDATE_BOOLEAN) : $this->_aiChatPrivacyDefault()) ? 1 : 0,
 				'created' => $now,
 				'updated' => $now,
 			]]
@@ -1540,6 +1626,9 @@ class AiChat extends Londerland
 		}
 		if (isset($data['keep'])) {
 			$update['keep'] = filter_var($data['keep'], FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
+		}
+		if (isset($data['privacy'])) {
+			$update['privacy'] = filter_var($data['privacy'], FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
 		}
 		if (array_key_exists('folder_id', $data)) {
 			$folderId = (int)$data['folder_id'];
@@ -1815,6 +1904,15 @@ class AiChat extends Londerland
 			$this->setAPIResponse('error', 'This file type is not supported. Use images, PDFs, Word, Excel, PowerPoint, OpenDocument or text/code files.', 415);
 			return false;
 		}
+		if ($kind === 'image') {
+			// photos can say where they were taken: only the picture itself is kept
+			$bytes = file_get_contents($path);
+			$stripped = AiChatImageMeta::strip($bytes, $mime);
+			if ($stripped !== $bytes) {
+				file_put_contents($path, $stripped);
+				clearstatcache(true, $path);
+			}
+		}
 		$this->processQueries([[
 			'function' => 'query',
 			'query' => ['INSERT INTO [AICHAT-files]', [
@@ -1866,6 +1964,11 @@ class AiChat extends Londerland
 	}
 
 	private function _aiChatFileText($file)
+	{
+		return $this->fileTexts[(int)$file['id']] ?? ($this->fileTexts[(int)$file['id']] = $this->_aiChatReadFileText($file));
+	}
+
+	private function _aiChatReadFileText($file)
 	{
 		$kind = $this->_aiChatFileKind($file['name'], $file['mime']);
 		try {
@@ -2018,7 +2121,7 @@ class AiChat extends Londerland
 	 * into the summary. Dropping a block at a time keeps the start of the request the same for many questions, which
 	 * servers with prompt caching charge less for. Returns [summary, messages].
 	 */
-	private function _aiChatHistory($chatId, $model)
+	private function _aiChatHistory($chatId, $model, $preview = false)
 	{
 		$chat = $this->processQueries([[
 			'function' => 'fetch',
@@ -2043,6 +2146,10 @@ class AiChat extends Londerland
 		$limit = max(1, (int)$this->config['AICHAT-contextMessages'] ?: 40);
 		if (count($history) <= $limit) {
 			return [$summary, $history];
+		}
+		if ($preview) {
+			// only looking: nothing is summarized or stored
+			return [$summary, array_slice($history, -$limit)];
 		}
 		$block = min($limit, max(1, (int)$this->config['AICHAT-dropMessages'] ?: 20));
 		$count = (int)ceil((count($history) - $limit) / $block) * $block;
@@ -2075,7 +2182,7 @@ class AiChat extends Londerland
 	{
 		$conversation = '';
 		foreach ($messages as $message) {
-			$text = trim((string)$message['content']);
+			$text = $this->_aiChatHide(trim((string)$message['content']), $message['role'] !== 'user');
 			if (mb_strlen($text) > 3000) {
 				$text = mb_substr($text, 0, 3000) . ' [...]';
 			}
@@ -2083,15 +2190,15 @@ class AiChat extends Londerland
 				return $attachment['prompt'] ?? $attachment['name'];
 			}, json_decode($message['attachments'] ?: '[]', true) ?: []);
 			if ($names) {
-				$text .= "\n[" . ($message['role'] === 'user' ? 'Attached: ' : 'Images created: ') . implode(', ', $names) . ']';
+				$text .= "\n[" . ($message['role'] === 'user' ? 'Attached: ' : 'Images created: ') . $this->_aiChatHide(implode(', ', $names), $message['role'] !== 'user') . ']';
 			}
 			$conversation .= strtoupper($message['role']) . ': ' . trim($text) . "\n\n";
 		}
 		[$code, $body, $error] = $this->_aiChatRequest('POST', 'chat/completions', [
 			'model' => $model,
 			'messages' => [
-				['role' => 'system', 'content' => 'You keep a running summary of a conversation between a USER and an AI ASSISTANT. Combine the summary so far and the new messages into one updated summary. Keep what is needed to carry on the conversation: facts about the user and their setup, decisions, preferences, the names of files, commands and code that matter, and open questions. Leave out small talk. At most 300 words, in the language of the conversation. Answer with the summary only.'],
-				['role' => 'user', 'content' => ($summary !== '' ? "Summary so far:\n" . $summary . "\n\n" : '') . "New messages:\n\n" . $conversation],
+				['role' => 'system', 'content' => 'You keep a running summary of a conversation between a USER and an AI ASSISTANT. Combine the summary so far and the new messages into one updated summary. Keep what is needed to carry on the conversation: facts about the user and their setup, decisions, preferences, the names of files, commands and code that matter, and open questions. Leave out small talk. At most 300 words, in the language of the conversation. Answer with the summary only.' . ($this->privacyModel ? ' Copy placeholders such as SECRET_ab2cd3 or user-ab2cd3 exactly as written.' : '')],
+				['role' => 'user', 'content' => ($summary !== '' ? "Summary so far:\n" . $this->_aiChatHide($summary, true) . "\n\n" : '') . "New messages:\n\n" . $conversation],
 			],
 			'max_tokens' => 2000,
 		], max(30, (int)$this->config['AICHAT-requestTimeout']));
@@ -2121,10 +2228,10 @@ class AiChat extends Londerland
 	 * Builds the OpenAI "messages" array: system prompts and the summary of older messages, then the latest messages
 	 * with their attachments
 	 */
-	private function _aiChatBuildMessages($chatId, $model)
+	private function _aiChatBuildMessages($chatId, $model, $preview = false)
 	{
 		$messages = [];
-		[$summary, $history] = $this->_aiChatHistory($chatId, $model);
+		[$summary, $history] = $this->_aiChatHistory($chatId, $model, $preview);
 		// only the newest images go along again: each one costs tokens on every question, and Claude limits how many
 		// images (and how large) one request may hold
 		$setting = trim((string)($this->config['AICHAT-imageHistory'] ?? ''));
@@ -2150,7 +2257,7 @@ class AiChat extends Londerland
 		}
 		$personal = trim($this->_aiChatGetPrefs()['system_prompt'] ?? '');
 		if ($personal !== '') {
-			$system = trim($system . "\n\n" . 'Instructions from the user ' . $this->user['username'] . ":\n" . $personal);
+			$system = trim($system . "\n\n" . 'Instructions from the user:' . "\n" . $personal);
 		}
 		if ($summary !== '') {
 			$system = trim($system . "\n\n" . "Summary of the earlier part of this conversation (those messages are no longer shown to you):\n" . $summary);
@@ -2174,7 +2281,7 @@ class AiChat extends Londerland
 					} elseif ($this->_aiChatFileKind($file['name'], $file['mime']) === 'image' && filesize($file['fullPath']) > self::MAX_IMAGE_BYTES) {
 						$text .= "\n\n[Image " . $attachment['name'] . ' was left out: it is larger than the AI server accepts]';
 					} elseif ($this->_aiChatFileKind($file['name'], $file['mime']) === 'image') {
-						$parts[] = ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $file['mime'] . ';base64,' . base64_encode(file_get_contents($file['fullPath']))]];
+						$parts[] = ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $file['mime'] . ';base64,' . base64_encode(AiChatImageMeta::strip(file_get_contents($file['fullPath']), $file['mime']))]];
 					} else {
 						$text .= "\n\n<file name=\"" . $file['name'] . "\">\n" . $this->_aiChatFileText($file) . "\n</file>";
 					}
@@ -2529,7 +2636,7 @@ class AiChat extends Londerland
 		$question = '';
 		$context = '';
 		foreach ($history as $message) {
-			$context .= strtoupper($message['role']) . ': ' . mb_substr((string)$message['content'], 0, 800) . "\n";
+			$context .= strtoupper($message['role']) . ': ' . mb_substr($this->_aiChatHide((string)$message['content'], $message['role'] !== 'user'), 0, 800) . "\n";
 			if ($message['role'] === 'user') {
 				$question = (string)$message['content'];
 			}
@@ -2541,14 +2648,14 @@ class AiChat extends Londerland
 				['role' => 'user', 'content' => $context],
 			],
 			'max_tokens' => 40,
-		], 30);
+		], 30, false);
 		$query = is_string($body['choices'][0]['message']['content'] ?? null) ? $body['choices'][0]['message']['content'] : '';
 		$query = trim(preg_replace('/<think>.*?<\/think>/s', '', $query));
 		$query = trim(strtok($query, "\n"), " \t\"'`");
 		if ($error || $query === '') {
-			$query = mb_substr(trim(preg_replace('/\s+/', ' ', $question)), 0, 200);
+			$query = $this->_aiChatHide(trim(preg_replace('/\s+/', ' ', $question)));
 		}
-		return mb_substr($query, 0, 200);
+		return mb_substr($this->_aiChatSearchWords($query), 0, 200);
 	}
 
 	// Numbered results for the model; numbering continues across searches so [n] stays unique in one answer
@@ -2928,8 +3035,260 @@ class AiChat extends Londerland
 			'mime' => $mime,
 			'size' => filesize($path),
 			'kind' => 'image',
-			'prompt' => mb_substr($data['revised_prompt'] ?? $prompt, 0, 1000),
+			'prompt' => mb_substr($this->privacy ? $this->privacy->reveal($data['revised_prompt'] ?? $prompt) : ($data['revised_prompt'] ?? $prompt), 0, 1000),
 		];
+	}
+
+	/* ===================== privacy mode ===================== */
+
+	/** Privacy mode for this user's new chats: their own choice, else the admin's */
+	private function _aiChatPrivacyDefault()
+	{
+		if ($this->privacyDefault === null) {
+			$own = $this->_aiChatGetPrefs()['privacy'];
+			$this->privacyDefault = $own === null ? filter_var($this->config['AICHAT-privacyDefault'] ?? false, FILTER_VALIDATE_BOOLEAN) : $own === 'on';
+		}
+		return $this->privacyDefault;
+	}
+
+	private function _aiChatPrivate($chat)
+	{
+		return isset($chat['privacy']) ? (bool)(int)$chat['privacy'] : $this->_aiChatPrivacyDefault();
+	}
+
+	/** What the chat window needs: the admin's default and the models that always get the real values */
+	public function _aiChatPrivacyInfo($models)
+	{
+		return [
+			'default' => filter_var($this->config['AICHAT-privacyDefault'] ?? false, FILTER_VALIDATE_BOOLEAN),
+			'skip' => array_values(array_filter($models, [$this, '_aiChatPrivacySkips'])),
+		];
+	}
+
+	public function _aiChatPrivacySkips($model)
+	{
+		$skip = $this->_aiChatSplitList($this->config['AICHAT-privacySkipModels'] ?? '');
+		return $skip && $model && $this->_aiChatModelAllowed($model, $skip);
+	}
+
+	/**
+	 * Turns privacy mode on for this request when the chat has it on. Reads everything the user wrote and attached
+	 * first, so a password from one message is also recognised in another.
+	 */
+	private function _aiChatPrivacyStart($chat, $model)
+	{
+		$this->privacy = null;
+		$this->privacyModel = false;
+		if (!$this->_aiChatPrivate($chat)) {
+			return;
+		}
+		$prefs = $this->_aiChatGetPrefs();
+		$words = function ($name) use ($prefs) {
+			return array_merge(AiChatPrivacy::words($this->config['AICHAT-' . $name] ?? ''), AiChatPrivacy::words($prefs[$name === 'privacyAlways' ? 'privacy_always' : 'privacy_never']));
+		};
+		$serverKey = trim((string)($this->config['londerlandHash'] ?? '')) ?: bin2hex(random_bytes(16));
+		$this->privacy = new AiChatPrivacy(hash_hmac('sha256', 'aichat-privacy-' . (int)$chat['id'], $serverKey), $this->_aiChatPrivacyKnown(), $words('privacyAlways'), $words('privacyNever'));
+		$this->privacyModel = !$this->_aiChatPrivacySkips($model);
+		$this->privacyUserTexts = [];
+		foreach ($this->_aiChatMessages($chat['id']) as $message) {
+			$this->privacy->learn($message['content'], $message['role'] !== 'user');
+			if ($message['role'] !== 'user') {
+				continue;
+			}
+			$this->privacyUserTexts[] = (string)$message['content'];
+			foreach (json_decode($message['attachments'] ?: '[]', true) ?: [] as $attachment) {
+				if (($attachment['kind'] ?? '') !== 'image' && ($file = $this->_aiChatFindFile($attachment['id']))) {
+					$this->privacy->learn($this->_aiChatFileText($file));
+				}
+			}
+		}
+	}
+
+	/** Names, addresses and keys Londerland itself knows */
+	private function _aiChatPrivacyKnown()
+	{
+		$known = ['user' => [], 'domain' => [], 'host' => [], 'secret' => [], 'ip' => [$this->userIP()]];
+		foreach ($this->processQueries([['function' => 'fetchAll', 'query' => 'SELECT `username` FROM `users`']]) ?: [] as $user) {
+			$known['user'][] = $user['username'];
+		}
+		// the address Londerland is opened with; other sites under Tabs can be anyone's (youtube.com)
+		$known['domain'][] = AiChatPrivacy::ownDomain($_SERVER['HTTP_HOST'] ?? '');
+		foreach ($this->processQueries([['function' => 'fetchAll', 'query' => 'SELECT `url`, `url_local` FROM `tabs`']]) ?: [] as $tab) {
+			foreach ([$tab['url'], $tab['url_local']] as $url) {
+				$host = strtolower((string)parse_url((string)$url, PHP_URL_HOST));
+				if (preg_match('/^[a-z0-9\-.]+\.(?:lan|local|home|internal|intranet|localdomain|home\.arpa)$/', $host)) {
+					$known['host'][] = $host;
+				}
+			}
+		}
+		foreach ($this->config as $name => $value) {
+			if (is_string($value) && $value !== '' && preg_match('/(?:password|token|secret|api-?key|key|hash|londerlandAPI)$/i', (string)$name)) {
+				$known['secret'][] = $value;
+				$plain = @$this->decrypt($value);
+				if (is_string($plain) && preg_match('/^[\x20-\x7E]+$/', $plain)) {
+					$known['secret'][] = $plain;
+				}
+			}
+		}
+		if ($this->_aiChatTableExists('known_devices')) {
+			foreach ($this->processQueries([['function' => 'fetchAll', 'query' => ['SELECT DISTINCT `ip` FROM `known_devices` WHERE `user_id` = ?', $this->_aiChatUserId()]]]) ?: [] as $device) {
+				$known['ip'][] = $device['ip'];
+			}
+		}
+		return array_map(function ($values) {
+			return array_filter(array_map('strval', $values), 'strlen');
+		}, $known);
+	}
+
+	// A text on its way to the chat model
+	private function _aiChatHide($text, $byAi = false)
+	{
+		return $this->privacyModel ? $this->privacy->hide($text, $byAi) : $text;
+	}
+
+	// A text from the chat model
+	private function _aiChatReveal($text)
+	{
+		return $this->privacyModel ? $this->privacy->reveal($text) : $text;
+	}
+
+	/** Search words without anything private: from a model with placeholders, or one that got the real values */
+	private function _aiChatSearchWords($query)
+	{
+		if (!$this->privacy) {
+			return $query;
+		}
+		return $this->privacy->scrub($this->privacyModel ? $query : $this->privacy->hideByAi($query));
+	}
+
+	private function _aiChatPrivacyNote()
+	{
+		return 'Privacy mode: some private values in this conversation were replaced by placeholders, such as SECRET_ab2cd3, user-ab2cd3, mail-ab2cd3@example.net, domain-ab2cd3.example and changed IP addresses. The user sees the real values in your answer. Use placeholders exactly as written, as if they were the real values, and do not comment on them.';
+	}
+
+	/** Calls hideByAi or reveal on the arguments (JSON) of tool calls */
+	private function _aiChatMapArguments($calls, $method)
+	{
+		foreach ($this->privacyModel ? $calls : [] as $index => $call) {
+			$arguments = json_decode($call['function']['arguments'], true);
+			if (is_array($arguments) && $arguments) {
+				$calls[$index]['function']['arguments'] = json_encode($this->privacy->map($arguments, $method), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+			} elseif (!is_array($arguments)) {
+				$calls[$index]['function']['arguments'] = $this->privacy->$method($call['function']['arguments']);
+			}
+		}
+		return $calls;
+	}
+
+	// Answers, and the instructions because they hold the summary the AI made of older messages
+	private function _aiChatByAi($message)
+	{
+		return in_array($message['role'], ['assistant', 'system'], true);
+	}
+
+	/** The conversation as the chat model gets it. Throws when something cannot be hidden, so it is not sent */
+	private function _aiChatHideMessages($messages)
+	{
+		$texts = function (&$message, $callback) {
+			if (is_string($message['content'] ?? null)) {
+				$message['content'] = $callback($message['content']);
+			} elseif (is_array($message['content'] ?? null)) {
+				foreach ($message['content'] as $index => $part) {
+					if (($part['type'] ?? '') === 'text') {
+						$message['content'][$index]['text'] = $callback($part['text']);
+					}
+				}
+			}
+		};
+		foreach ($messages as $message) {
+			$byAi = $this->_aiChatByAi($message);
+			$texts($message, function ($text) use ($byAi) {
+				$this->privacy->learn($text, $byAi);
+				return $text;
+			});
+		}
+		foreach ($messages as $index => $message) {
+			$texts($message, [$this->privacy, $this->_aiChatByAi($message) ? 'hideByAi' : 'hide']);
+			if (!empty($message['tool_calls'])) {
+				$message['tool_calls'] = $this->_aiChatMapArguments($message['tool_calls'], 'hideByAi');
+			}
+			$messages[$index] = $message;
+		}
+		if ($this->privacy->count()) {
+			if (($messages[0]['role'] ?? '') === 'system') {
+				$messages[0]['content'] .= "\n\n" . $this->_aiChatPrivacyNote();
+			} else {
+				array_unshift($messages, ['role' => 'system', 'content' => $this->_aiChatPrivacyNote()]);
+			}
+		}
+		return $messages;
+	}
+
+	// Kept with the answer: how many different values were hidden in this question (with its files) and its answer
+	private function _aiChatPrivacyMeta($chatId, $answer = '')
+	{
+		if (!$this->privacy) {
+			return [];
+		}
+		$texts = [];
+		foreach ($this->_aiChatMessages($chatId) as $message) {
+			if ($message['role'] === 'user') {
+				$texts = [(string)$message['content']];
+				$attachments = json_decode($message['attachments'] ?: '[]', true) ?: [];
+			}
+		}
+		foreach ($attachments ?? [] as $attachment) {
+			if (($attachment['kind'] ?? '') !== 'image' && ($file = $this->_aiChatFindFile($attachment['id']))) {
+				$texts[] = $file['name'];
+				$texts[] = $this->_aiChatFileText($file);
+			}
+		}
+		return ['privacy' => ['hidden' => $this->privacy->countIn($texts, $answer), 'skipped' => !$this->privacyModel]];
+	}
+
+	/**
+	 * "What the AI sees": the conversation as it goes along with the next question. Each text is a list of strings
+	 * and hidden parts [placeholder, real value].
+	 */
+	public function _aiChatPrivacyPreview($chatId)
+	{
+		$chat = $this->_aiChatFindChat($chatId);
+		if (!$chat) {
+			return false;
+		}
+		$this->_aiChatPrivacyStart($chat, $chat['model']);
+		$messages = $this->_aiChatBuildMessages($chatId, $chat['model'], true);
+		// also counts, and finds passwords in all messages before the first is shown
+		$sent = $this->privacyModel ? $this->_aiChatHideMessages($messages) : $messages;
+		if (count($sent) > count($messages)) {
+			array_unshift($messages, ['role' => 'system', 'content' => '']);
+		}
+		$list = [];
+		foreach ($messages as $index => $message) {
+			$text = is_array($message['content']) ? $message['content'][0]['text'] : (string)$message['content'];
+			$parts = $this->privacyModel ? $this->privacy->segments($text, $this->_aiChatByAi($message)) : [$text];
+			if ($index === 0 && $this->privacyModel && $this->privacy->count()) {
+				$parts[] = ($text !== '' ? "\n\n" : '') . $this->_aiChatPrivacyNote();
+			}
+			$room = 30000;
+			$shown = [];
+			foreach ($parts as $part) {
+				if ($room <= 0) {
+					break;
+				}
+				if (is_array($part)) {
+					$shown[] = [$part['fake'], $part['real']];
+					$room -= mb_strlen($part['fake']);
+				} else {
+					$shown[] = mb_substr($part, 0, $room);
+					$room -= mb_strlen($part);
+				}
+			}
+			$list[] = ['role' => $message['role'], 'parts' => $shown, 'shortened' => $room < 0, 'images' => is_array($message['content']) ? count($message['content']) - 1 : 0];
+		}
+		// a file that is gone by now is no reason to fail
+		$this->setAPIResponse('success', null, 200);
+		return ['on' => $this->privacy !== null, 'skipped' => $this->privacy !== null && !$this->privacyModel, 'hidden' => $this->privacyModel ? $this->privacy->count() : 0, 'messages' => $list];
 	}
 
 	/* ===================== answering ===================== */
@@ -2974,6 +3333,9 @@ class AiChat extends Londerland
 	{
 		$round = ['answer' => '', 'reasoning' => '', 'toolCalls' => [], 'errorBody' => '', 'aborted' => false, 'code' => 0, 'curlError' => '', 'finish' => null, 'raw' => ''];
 		$buffer = '';
+		if ($this->privacyModel) {
+			$body['messages'] = $this->_aiChatHideMessages($body['messages']);
+		}
 		$curl = $this->_aiChatCurl($this->_aiChatUrl('chat/completions'), max(30, (int)$this->config['AICHAT-requestTimeout']));
 		curl_setopt_array($curl, [
 			CURLOPT_POST => true,
@@ -3032,13 +3394,11 @@ class AiChat extends Londerland
 					// Reasoning models stream their thinking under different names depending on the server
 					$thinking = $delta['reasoning_content'] ?? ($delta['reasoning'] ?? null);
 					if (is_string($thinking) && $thinking !== '') {
-						$round['reasoning'] .= $thinking;
-						$this->_aiChatSendEvent(['type' => 'reasoning', 'content' => $thinking]);
+						$this->_aiChatRoundText($round, 'reasoning', $thinking);
 					}
 					$text = $delta['content'] ?? null;
 					if (is_string($text) && $text !== '') {
-						$round['answer'] .= $text;
-						$this->_aiChatSendEvent(['type' => 'delta', 'content' => $text]);
+						$this->_aiChatRoundText($round, 'answer', $text);
 					}
 					// Tool calls arrive in pieces: the name first, the JSON arguments spread over several chunks
 					foreach ($delta['tool_calls'] ?? [] as $position => $call) {
@@ -3056,16 +3416,44 @@ class AiChat extends Londerland
 		curl_exec($curl);
 		$round['code'] = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
 		$round['curlError'] = curl_error($curl);
+		$this->_aiChatRoundText($round);
 		$rest = trim($buffer);
 		if ($rest !== '' && strpos($rest, 'data:') !== 0 && $round['code'] < 400) {
 			$round['raw'] .= $rest;
 		}
 		if ($round['raw'] !== '' && $round['answer'] === '' && !$round['toolCalls'] && $round['errorBody'] === '') {
 			$this->_aiChatReadPlainAnswer($round);
+			$this->_aiChatRoundText($round);
 		}
+		$round['errorBody'] = $this->_aiChatReveal($round['errorBody']);
 		ksort($round['toolCalls']);
 		$round['toolCalls'] = array_values($round['toolCalls']);
 		return $round;
+	}
+
+	/**
+	 * Adds a piece of the answer or the thinking to the round and shows it. In privacy mode the real values are put
+	 * back first, which can hold back the last word until more text comes; without $text the rest is shown.
+	 */
+	private function _aiChatRoundText(&$round, $channel = null, $text = '')
+	{
+		$pieces = [];
+		if (!$this->privacyModel) {
+			$pieces[$channel] = $text;
+		} elseif ($channel === null) {
+			$pieces = ['reasoning' => $this->privacy->flush('reasoning'), 'answer' => $this->privacy->flush('answer')];
+		} else {
+			if ($channel === 'answer') {
+				$pieces['reasoning'] = $this->privacy->flush('reasoning');
+			}
+			$pieces[$channel] = $this->privacy->push($channel, $text);
+		}
+		foreach ($pieces as $name => $piece) {
+			if ($piece !== '') {
+				$round[$name] .= $piece;
+				$this->_aiChatSendEvent(['type' => $name === 'answer' ? 'delta' : 'reasoning', 'content' => $piece]);
+			}
+		}
 	}
 
 	/**
@@ -3088,8 +3476,7 @@ class AiChat extends Londerland
 		$round['finish'] = $decoded['choices'][0]['finish_reason'] ?? $round['finish'];
 		$thinking = $message['reasoning_content'] ?? ($message['reasoning'] ?? null);
 		if (is_string($thinking) && $thinking !== '') {
-			$round['reasoning'] .= $thinking;
-			$this->_aiChatSendEvent(['type' => 'reasoning', 'content' => $thinking]);
+			$this->_aiChatRoundText($round, 'reasoning', $thinking);
 		}
 		$text = $message['content'] ?? null;
 		if (is_array($text)) {
@@ -3098,8 +3485,7 @@ class AiChat extends Londerland
 			}, $text));
 		}
 		if (is_string($text) && $text !== '') {
-			$round['answer'] .= $text;
-			$this->_aiChatSendEvent(['type' => 'delta', 'content' => $text]);
+			$this->_aiChatRoundText($round, 'answer', $text);
 		}
 		foreach ($message['tool_calls'] ?? [] as $call) {
 			$round['toolCalls'][] = ['id' => $call['id'] ?? null, 'name' => $call['function']['name'] ?? '', 'arguments' => $call['function']['arguments'] ?? ''];
@@ -3191,6 +3577,11 @@ class AiChat extends Londerland
 			$this->setAPIResponse('error', $e->getMessage(), 422);
 			return false;
 		}
+		if (isset($data['privacy'])) {
+			// what the shield button showed when the question was sent
+			$chat['privacy'] = filter_var($data['privacy'], FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
+			$this->processQueries([['function' => 'query', 'query' => ['UPDATE [AICHAT-chats] SET', ['privacy' => $chat['privacy']], 'WHERE `id` = ?', (int)$chatId]]]);
+		}
 		if ($model && $model !== $chat['model']) {
 			$this->processQueries([['function' => 'query', 'query' => ['UPDATE [AICHAT-chats] SET', ['model' => $model], 'WHERE `id` = ?', (int)$chatId]]]);
 		}
@@ -3223,20 +3614,37 @@ class AiChat extends Londerland
 		if ($userMessage) {
 			$this->_aiChatSendEvent(['type' => 'user', 'message' => $userMessage]);
 		}
+		try {
+			$this->_aiChatAnswer($chat, $model, $imageMode, $searchMode);
+		} catch (\Throwable $e) {
+			// also when privacy mode could not hide something: then nothing was sent
+			$this->setLoggerChannel('AI Chat')->error('The answer failed: ' . $e->getMessage(), ['model' => $model]);
+			$error = 'The answer failed: ' . $e->getMessage();
+			$stored = $this->_aiChatInsertMessage($chatId, 'error', $error, [], $model);
+			$this->_aiChatSendEvent(['type' => 'error', 'message' => $error, 'stored' => $stored]);
+		}
+		exit;
+	}
+
+	/** Writes the answer to the last question of a chat into the event stream, and stores it */
+	private function _aiChatAnswer($chat, $model, $imageMode, $searchMode)
+	{
+		$chatId = (int)$chat['id'];
+		$this->_aiChatPrivacyStart($chat, $model);
 
 		// "Create image" turns the message into an image prompt; no chat model is involved
 		if ($imageMode) {
 			$prompt = $this->_aiChatLastQuestion($chatId);
 			$this->_aiChatSendEvent(['type' => 'status', 'text' => 'Creating image...']);
 			try {
-				$image = $this->_aiChatGenerateImage($prompt);
+				$image = $this->_aiChatGenerateImage($this->privacy ? $this->privacy->hide($prompt) : $prompt);
 			} catch (RuntimeException $e) {
 				$this->setLoggerChannel('AI Chat')->warning($e->getMessage());
 				$this->_aiChatSendEvent(['type' => 'error', 'message' => $e->getMessage()]);
 				exit;
 			}
 			$this->_aiChatSendEvent(['type' => 'image', 'image' => $image]);
-			$stored = $this->_aiChatInsertMessage($chatId, 'assistant', '', [$image], trim($this->config['AICHAT-imageModel']) ?: 'image', null, ['image' => true]);
+			$stored = $this->_aiChatInsertMessage($chatId, 'assistant', '', [$image], trim($this->config['AICHAT-imageModel']) ?: 'image', null, ['image' => true] + $this->_aiChatPrivacyMeta($chatId));
 			$this->_aiChatSendEvent(['type' => 'done', 'message' => $stored]);
 			$this->_aiChatFinishTitle($chat, $chatId, $model, $prompt);
 			exit;
@@ -3249,7 +3657,7 @@ class AiChat extends Londerland
 			$this->_aiChatSendEvent(['type' => 'status', 'text' => 'Thinking of a search...']);
 			$query = $this->_aiChatSearchQuery($chatId, $model);
 			$this->_aiChatSendEvent(['type' => 'status', 'text' => 'Searching the web for "' . $query . '"']);
-			[$results, $error] = $this->_aiChatWebSearch($query);
+			[$results, $error] = $query === '' ? [[], 'Nothing to search for without the hidden values'] : $this->_aiChatWebSearch($query);
 			if ($error) {
 				$this->setLoggerChannel('AI Chat')->warning($error);
 				$this->_aiChatSendEvent(['type' => 'status', 'text' => $error . ' - answering without it']);
@@ -3354,7 +3762,9 @@ class AiChat extends Londerland
 			foreach ($result['toolCalls'] as $index => $call) {
 				$calls[] = ['id' => $call['id'] ?: 'call_' . $round . '_' . $index, 'type' => 'function', 'function' => ['name' => $call['name'], 'arguments' => $call['arguments'] !== '' ? $call['arguments'] : '{}']];
 			}
-			$messages[] = ['role' => 'assistant', 'content' => $result['answer'] !== '' ? $result['answer'] : null, 'tool_calls' => $calls];
+			// the conversation holds real values and is hidden as a whole when it is sent; the tools below get what
+			// the AI wrote, with its placeholders
+			$messages[] = ['role' => 'assistant', 'content' => $result['answer'] !== '' ? $result['answer'] : null, 'tool_calls' => $this->_aiChatMapArguments($calls, 'reveal')];
 			foreach ($calls as $call) {
 				$arguments = json_decode($call['function']['arguments'], true) ?: [];
 				$output = $this->_aiChatRunTool($call['function']['name'], $arguments, $sources, $searches, $images);
@@ -3402,6 +3812,7 @@ class AiChat extends Londerland
 			$meta['sources'] = $sources;
 			$meta['searches'] = $searches;
 		}
+		$meta += $this->_aiChatPrivacyMeta($chatId, $answer);
 		$stored = $this->_aiChatInsertMessage($chatId, 'assistant', trim($answer), $images, $model, $reasoning !== '' ? $reasoning : null, $meta ?: null);
 		$this->_aiChatSendEvent(['type' => 'done', 'message' => $stored]);
 		if ($aborted) {
@@ -3415,9 +3826,13 @@ class AiChat extends Londerland
 	{
 		switch ($name) {
 			case 'web_search':
-				$query = mb_substr(trim((string)($arguments['query'] ?? '')), 0, 200);
+				$query = trim((string)($arguments['query'] ?? ''));
 				if ($query === '' || !$this->_aiChatSearchEnabled()) {
 					return 'Web search is not available.';
+				}
+				$query = mb_substr($this->_aiChatSearchWords($query), 0, 200);
+				if ($query === '') {
+					return 'These search words are private placeholders. Search with other words.';
 				}
 				$this->_aiChatSendEvent(['type' => 'status', 'text' => 'Searching the web for "' . $query . '"']);
 				[$results, $error] = $this->_aiChatWebSearch($query);
@@ -3436,6 +3851,9 @@ class AiChat extends Londerland
 				}
 				if (!preg_match('#^[a-z][a-z0-9+.-]*://#i', $url)) {
 					$url = 'https://' . $url;
+				}
+				if ($this->privacy) {
+					$url = $this->privacy->revealUrl($this->privacyModel ? $url : $this->privacy->hideByAi($url), $this->privacyUserTexts);
 				}
 				$offset = max(0, (int)($arguments['offset'] ?? 0));
 				$this->_aiChatSendEvent(['type' => 'status', 'text' => 'Reading ' . (parse_url($url, PHP_URL_HOST) ?: $url)]);
@@ -3471,7 +3889,7 @@ class AiChat extends Londerland
 				}
 				$this->_aiChatSendEvent(['type' => 'status', 'text' => 'Creating image...']);
 				try {
-					$image = $this->_aiChatGenerateImage($prompt);
+					$image = $this->_aiChatGenerateImage($this->privacy && !$this->privacyModel ? $this->privacy->hideByAi($prompt) : $prompt);
 				} catch (RuntimeException $e) {
 					return $e->getMessage();
 				}
@@ -3503,7 +3921,7 @@ class AiChat extends Londerland
 	{
 		$conversation = '';
 		foreach (array_slice($this->_aiChatMessages($chatId), 0, 2) as $message) {
-			$conversation .= strtoupper($message['role']) . ': ' . mb_substr((string)$message['content'], 0, 1500) . "\n";
+			$conversation .= strtoupper($message['role']) . ': ' . mb_substr($this->_aiChatHide((string)$message['content'], $message['role'] !== 'user'), 0, 1500) . "\n";
 		}
 		[$code, $body, $error] = $this->_aiChatRequest('POST', 'chat/completions', [
 			'model' => $model,

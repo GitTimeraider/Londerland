@@ -28,6 +28,11 @@ return array(
 	'AICHAT-autoTitle' => true,
 	// Chats without activity for this many days are deleted, unless the user keeps them (0 = keep all chats)
 	'AICHAT-retentionDays-include' => '0',
+	// Privacy mode (privacy.php): on by default for new chats, models that get the real values, words to hide / not to hide
+	'AICHAT-privacyDefault' => false,
+	'AICHAT-privacySkipModels' => '',
+	'AICHAT-privacyAlways' => '',
+	'AICHAT-privacyNever' => '',
 	// Hourly job (cron.php) that deletes the expired chats of all users
 	'AICHAT-cron-cleanup-enabled' => true,
 	'AICHAT-cron-cleanup-schedule' => '41 * * * *',
