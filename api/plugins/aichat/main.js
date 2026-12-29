@@ -1129,12 +1129,12 @@
 		return notices.map((n) => `<div class="aichat-answer-notice"><i class="fa fa-exclamation-triangle me-2"></i>${escapeHtml(t(n))}</div>`).join('');
 	}
 
-	// Under an answer in privacy mode: how many values were hidden; a click shows what was sent
+	// Under an answer in privacy mode: how many values were hidden in it and its question; a click shows what was sent
 	function privacyHtml(privacy) {
 		if (!privacy || privacy.skipped) {
 			return '';
 		}
-		const text = privacy.hidden ? privacy.hidden + ' ' + (privacy.hidden === 1 ? t('value hidden from the AI') : t('values hidden from the AI')) : t('Privacy mode: nothing to hide');
+		const text = privacy.hidden ? privacy.hidden + ' ' + (privacy.hidden === 1 ? t('value hidden from the AI here') : t('values hidden from the AI here')) : t('Privacy mode: nothing to hide here');
 		return `<button type="button" class="aichat-privacy-chip aichat-privacy-view" title="${escapeHtml(t('What the AI sees'))}"><i class="fa fa-shield me-1"></i>${escapeHtml(text)}</button>`;
 	}
 
