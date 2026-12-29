@@ -543,7 +543,8 @@ real values back in the answer. You write `DB_PASSWORD=hunter22 on 192.168.1.20`
 | Hidden | Details |
 |---|---|
 | Passwords, API keys, tokens, private keys | Known key formats, and values next to a name such as `password`, `token` or `api_key` in `.env`, YAML, JSON, XML, URLs and commands. A password found once is hidden everywhere in the chat |
-| What Londerland knows | Usernames, the domain you open Londerland with (and its subdomains), internal host names of your tabs (`nas.lan`), saved passwords and keys, and your own public IP addresses |
+| What Londerland knows | Usernames of its accounts (of 4 letters or more; shorter ones only where they are used as a login), the domain you open Londerland with (and its subdomains), internal host names of your tabs (`nas.lan`), saved passwords and keys, and your own public IP addresses |
+| Usernames, where they are used as a login | After a word such as `username`, `user=` or `login:`, and in `ssh jan@nas`, `/home/jan`, `C:\Users\jan`, `https://jan:...@host` and similar. `jan 2026` stays as it is. Standard accounts such as `admin`, `root` and `postgres` stay readable |
 | Addresses and numbers | Private IPv4 and IPv6 addresses, MAC addresses (the manufacturer part stays), email addresses, IBANs and card numbers |
 | Your own words | Names, a street, other domains: **Always hide** |
 
@@ -566,6 +567,8 @@ Good to know:
 - It hides what it recognises. "My neighbour Peter is ill" is sent as it is, unless Peter is under **Always hide**. Phone
   numbers are not recognised, and text visible in a picture cannot be hidden. Only a model on your own server keeps
   everything at home.
+- A username found as a login is hidden everywhere in the AI's own earlier answers, but in your messages only where it is a
+  login: in "why can't jan log in?" the AI does see `jan`. Put it under **Always hide** to hide it everywhere.
 - Chats are stored with the real values, and shared links and exports show them.
 - Web searches leave the private values out. When the AI opens a web page, a real value is only filled in for the host name
   (your own domain or address), or when you typed that exact address yourself, so a web page cannot trick the AI into

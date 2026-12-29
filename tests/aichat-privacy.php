@@ -23,7 +23,7 @@ function check($name, $ok, $details = '')
 function privacy($key = 'key')
 {
 	return new AiChatPrivacy($key, [
-		'user' => ['john', 'admin', 'Zoë'],
+		'user' => ['john', 'admin', 'Zoëy'],
 		'domain' => ['smithhome.net'],
 		'host' => ['tardis'],
 		'secret' => ['0f9e8d7c6b5a49382716'],
@@ -74,7 +74,7 @@ $hidden = [
 	'open ip' => ['all of 192.168.7.x and 192.168.7.*', ['192.168.7']],
 	'own public ip' => ['from 84.12.33.4', ['84.12.33.4']],
 	'ipv6' => ['fd12:3456:789a:20::53 fe80::a8bb:ccff:fe11:2233 2a02:1234:5678:1:aaaa:bbbb:cccc:dddd', ['fd12:3456', 'a8bb:ccff', '2a02:1234', 'aaaa:bbbb']],
-	'names' => ['John (john, JOHN) owns /home/john and john_pc; zoë too', ['john', 'John', 'JOHN', 'zoë']],
+	'names' => ['John (john, JOHN) owns /home/john and john_pc; zoëy too', ['john', 'John', 'JOHN', 'zoëy']],
 	'domain' => ['https://sonarr.smithhome.net/x and bob@smithhome.net', ['smithhome']],
 	'host' => ['ssh tardis', ['tardis']],
 	'own words' => ['I live at Rabbit Hole Lane 7 and work at git.acme-corp.com', ['Rabbit', 'acme']],
@@ -158,6 +158,34 @@ $p = privacy();
 $p->hide('john 192.168.1.20 bob@gmail.com');
 check('counts only the given texts', $p->countIn(['ask john', 'john and 192.168.7.7']) === 2 && $p->countIn(['nothing']) === 0);
 
+/* ---- user names: only as a login, and everywhere in what the AI wrote ---- */
+foreach (['username is jan', 'Username: jan', 'mijn gebruikersnaam is jan en verder', 'user=jan', 'DB_USER: jan', "- MYSQL_USER=jan\n- TZ=UTC", 'login: jan', 'login:jan', '"username": "jan"', '"{\\"username\\": \\"jan\\"}"', "'user' => 'jan',", '<Username>jan</Username>',
+	'ssh jan@nas', 'ssh -p 22 jan@192.168.1.5', 'scp x.txt jan@nas:/tmp', 'ls /home/jan/docs', '/home/jan', 'C:\\Users\\jan\\x', '/Users/jan/x', 'https://jan:lolol5344!@host/x', 'ftp://jan@host', 'curl -u jan:lolol5344! http://x', 'mysql -u jan -p', 'mysql -ujan', 'sudo -u jan ls', 'chown -R jan:users x', '--username jan', '--user=jan',
+	'jan@nas:~$ ls', '[jan@nas ~]$ ls', 'sshd: Failed password for jan from 1.2.3.4 port 22', 'sshd: Invalid user jan from 1.2.3.4',
+	'login: jan / lolol5344!', 'account jan:lolol5344!', 'login jan | lolol5344!', 'login: jan, wachtwoord: lolol5344!', 'my login is jan.', 'user: jan and password: lolol5344!'] as $text) {
+	$p = privacy();
+	$text .= "\nbackup of jan 2026";
+	$p->learn($text);
+	$out = $p->hide($text);
+	check('login: ' . $text, substr_count($out, 'jan') === 1 && strpos($out, 'jan 2026') !== false && strpos($out, 'lolol') === false, $out);
+	check('login comes back: ' . $text, $p->reveal($out) === $text, $p->reveal($out));
+	check('login hidden in the answer: ' . $text, strpos($p->hide('Jan is a user; jan 2026', true), 'an ') === false);
+}
+$p = privacy();
+$p->learn('username is jan');
+check('loose name in an own message', $p->hide('why can jan not log in? January, jan-2026') === 'why can jan not log in? January, jan-2026');
+check('answer: only whole words', $p->hide('January and janneke', true) === 'January and janneke');
+check('answer: comes back', $p->reveal($p->hide('Jan, jan and JAN', true)) === 'Jan, jan and JAN');
+$p = privacy();
+$p->learn('username is jan', true);
+check('names the AI made up are not collected', $p->hide('jan', true) === 'jan' && $p->hide('username is jan', true) === 'username is jan');
+$short = new AiChatPrivacy('k', ['user' => ['jan', 'rabbitking']]);
+check('short account name only as a login', $short->hide('jan 2026 rabbitking') === 'jan 2026 ' . $short->hide('rabbitking') && strpos($short->hide('login: jan'), 'jan') === false);
+check('standard account, password hidden', preg_match('/^login: admin \/ SECRET_\w{6}$/', privacy()->hide('login: admin / lolol5344!')) === 1);
+foreach (['username: admin', 'user=root', 'ssh root@nas', 'sudo -u www-data php x', '/home/pi/x', 'postgres user: postgres', 'User: can you help me with this?', 'the user is not allowed', 'username is required', 'gebruikersnaam is verplicht', 'login is broken', 'Login: failed', 'user: string;', 'username = getUser()', 'user = request.user', 'user == null', 'user: 1000:1000', 'PUID=1000', 'username: ${DB_USER}', 'the browser: firefox', 'https://site.com/home/start and /api/users/list', 'git push -u origin main', 'sort -u names.txt', 'login 10:30am', 'the login page: see below', 'account github.com/project12', 'const user: User = x', 'user->name', 'users: 12', 'https://host:8080/a', 'login at https://nas/x1'] as $text) {
+	check('no login: ' . $text, privacy()->hide($text) === $text, privacy()->hide($text));
+}
+
 /* ---- how the AI may write placeholders ---- */
 $p = privacy();
 $secret = $p->hide('Xk29fjQ1zz sk-abcdefghijklmnopqrstuvwx');
@@ -210,7 +238,7 @@ foreach (['sonarr.example.co.uk:8443' => 'example.co.uk', 'a.b.smith.net' => 'sm
 
 /* ---- large and broken texts ---- */
 $start = microtime(true);
-foreach ([str_repeat('a', 400000), str_repeat('A1b2', 100000), str_repeat("DB_PASSWORD=x1y2z3w4\n", 10000), str_repeat('password ', 40000), str_repeat('1.2.3.4 192.168.1.1 ', 15000), str_repeat('aa:', 100000), str_repeat('a@', 100000), str_repeat('a.', 100000), str_repeat("\"", 100000), str_repeat('-----BEGIN PRIVATE KEY-----', 5000), str_repeat('://a:', 60000), str_repeat('token=', 50000)] as $index => $text) {
+foreach ([str_repeat('a', 400000), str_repeat('A1b2', 100000), str_repeat("DB_PASSWORD=x1y2z3w4\n", 10000), str_repeat('password ', 40000), str_repeat('1.2.3.4 192.168.1.1 ', 15000), str_repeat('aa:', 100000), str_repeat('a@', 100000), str_repeat('a.', 100000), str_repeat("\"", 100000), str_repeat('-----BEGIN PRIVATE KEY-----', 5000), str_repeat('://a:', 60000), str_repeat('token=', 50000), str_repeat('user', 80000), str_repeat('user:', 60000), str_repeat('ssh ', 60000), str_repeat('login a/', 40000)] as $index => $text) {
 	$p = privacy();
 	$one = microtime(true);
 	try {

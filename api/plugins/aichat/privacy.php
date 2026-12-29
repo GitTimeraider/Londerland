@@ -17,6 +17,12 @@ class AiChatPrivacy
 	private const CODE = '[a-hj-km-np-z2-9]{6}';
 	// names that identify nobody and would also hit ordinary words
 	private const GENERIC = ['admin', 'administrator', 'root', 'user', 'users', 'guest', 'test', 'demo', 'default', 'owner', 'server', 'docker', 'plex', 'media', 'home', 'family', 'system', 'support', 'service', 'local', 'localhost', 'londerland', 'www', 'api', 'null', 'none', 'true', 'false', 'unknown'];
+	// accounts that exist on many systems: the AI needs them for good advice, and they identify nobody
+	private const STANDARD_LOGINS = ['postgres', 'mysql', 'mariadb', 'redis', 'mongodb', 'mongo', 'oracle', 'sa', 'www-data', 'www', 'http', 'nginx', 'apache', 'caddy', 'nobody', 'daemon', 'bin', 'sys', 'sync', 'mail', 'backup', 'ubuntu', 'debian', 'centos', 'fedora', 'alpine', 'core', 'pi', 'git', 'ftp', 'sshd', 'ssh', 'systemd', 'node', 'app', 'abc', 'ansible', 'vagrant', 'jenkins', 'ec2-user', 'azureuser', 'opc', 'operator', 'super', 'superuser', 'sysadmin', 'administrators', 'anonymous', 'public', 'shared', 'assistant', 'homeassistant', 'linuxbrew', 'runner', 'username', 'usernames', 'login', 'account', 'gebruiker', 'gebruikersnaam', 'benutzer', 'name', 'myuser', 'youruser', 'your-username', 'your_username', 'example'];
+	// words that follow "username is" or "login:" in ordinary sentences and code
+	private const NO_LOGIN = ['a', 'an', 'the', 'not', 'no', 'yes', 'ok', 'in', 'on', 'off', 'is', 'it', 'of', 'to', 'for', 'with', 'and', 'or', 'as', 'at', 'by', 'my', 'your', 'this', 'that', 'what', 'who', 'which', 'can', 'could', 'should', 'must', 'may', 'will', 'has', 'was', 'too', 'also', 'always', 'never', 'only', 'just', 'same', 'case', 'wrong', 'right', 'correct', 'incorrect', 'invalid', 'valid', 'required', 'optional', 'empty', 'missing', 'blank', 'taken', 'used', 'unknown', 'stored', 'hidden', 'visible', 'shown', 'known', 'set', 'unset', 'failed', 'failing', 'fails', 'success', 'successful', 'denied', 'allowed', 'broken', 'working', 'disabled', 'enabled', 'locked', 'hello', 'hi', 'hey', 'please', 'enter', 'string', 'str', 'text', 'int', 'integer', 'number', 'bool', 'boolean', 'any', 'object', 'array', 'function', 'async', 'await', 'new', 'return', 'self', 'char', 'varchar', 'nullable', 'undefined', 'nil', 'een', 'de', 'het', 'niet', 'geen', 'ja', 'nee', 'en', 'of', 'van', 'voor', 'met', 'op', 'mijn', 'jouw', 'dit', 'dat', 'wat', 'wie', 'kan', 'moet', 'mag', 'wordt', 'ook', 'altijd', 'nooit', 'fout', 'goed', 'juist', 'onjuist', 'leeg', 'verplicht', 'onbekend', 'bezet', 'verkeerd', 'mislukt', 'nicht', 'ein', 'eine', 'der', 'die', 'das', 'falsch', 'richtig'];
+	private const LOGIN_NAME = 'user[ _\-]?name|login[ _\-]?name|gebruikersnaam|inlognaam|benutzername|account[ _\-]?name';
+	private const LOGIN = '[\p{L}\p{N}_][\p{L}\p{N}_.\-]{0,62}[\p{L}\p{N}_]';
 	// what a password-like setting is called, with anything in front of it (DATAPASS, but not compass or bypass);
 	// "tokens" and "max_tokens" are not among them
 	private const KEYWORD = '(?:passw(?:or)?d|passwort|kennwort|wachtwoord|contrase(?:ñ|n)a|passphrase|(?<!com|by|tres|sur|over|under|im)pass|pw|(?<![a-z])ww|pincode|pwd|secret[_-]?key(?:[_-]base)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|preshared[_-]?key|encryption[_-]?key|auth[_-]?key|signing[_-]?key|master[_-]?key|credentials?)\d*';
@@ -42,6 +48,7 @@ class AiChatPrivacy
 	private $key;
 	private $names = []; // lower case name => category
 	private $never = [];
+	private $logins = []; // user names found where a login stands (lower case) => true
 	private $secrets = []; // values to replace wherever they are => true
 	private $ownIps = []; // public addresses of the user: packed => true
 	private $ownSites = []; // first 48 bits of the user's public IPv6 addresses => true
@@ -68,13 +75,14 @@ class AiChatPrivacy
 		foreach ($known as $category => $values) {
 			foreach ($values as $value) {
 				$value = trim((string)$value);
+				// user names of up to three letters are only hidden where they are used as a login (hideLogins)
 				if ($category === 'secret') {
 					if (strlen($value) >= 8 && $this->looksSecret($value)) {
 						$this->secrets[$value] = true;
 					}
 				} elseif ($category === 'ip') {
 					$this->addOwnIp($value);
-				} elseif (mb_strlen($value) >= 3 && !in_array($this->lower($value), self::GENERIC, true)) {
+				} elseif (mb_strlen($value) >= ($category === 'user' ? 4 : 3) && !in_array($this->lower($value), self::GENERIC, true)) {
 					$this->names[$this->lower($value)] = $category;
 				}
 			}
@@ -123,16 +131,20 @@ class AiChatPrivacy
 
 	/**
 	 * Looks for secrets first, without replacing anything. A password found next to its name ("DB_PASSWORD=...") is
-	 * then also replaced where it stands alone, in any of the texts that follow.
+	 * then also replaced where it stands alone, in any of the texts that follow. User names are found the same way, but
+	 * are replaced outside a login only in what the AI wrote. $byAi: the AI wrote this text.
 	 */
-	public function learn($text)
+	public function learn($text, $byAi = false)
 	{
 		$before = [$this->slots, $this->real, $this->fake];
-		$this->hideSecrets($this->clean($text));
+		$text = $this->hideSecrets($this->clean($text));
+		if (!$byAi) {
+			$this->hideLogins($text);
+		}
 		[$this->slots, $this->real, $this->fake] = $before;
 	}
 
-	public function hide($text)
+	public function hide($text, $byAi = false)
 	{
 		$text = (string)$text;
 		if ($text === '') {
@@ -140,16 +152,30 @@ class AiChatPrivacy
 		}
 		return implode('', array_map(function ($part) {
 			return is_array($part) ? $part['fake'] : $part;
-		}, $this->segments($text)));
+		}, $this->segments($text, $byAi)));
+	}
+
+	/** For texts the AI wrote: a user name in them was put back by reveal(), so it is hidden wherever it stands */
+	public function hideByAi($text)
+	{
+		return $this->hide($text, true);
 	}
 
 	/** The text as a list of strings and replaced parts: ['fake' => ..., 'real' => ...] */
-	public function segments($text)
+	public function segments($text, $byAi = false)
 	{
 		$this->slots = [];
 		$text = $this->hideSecrets($this->clean($text));
+		if (!$byAi) {
+			$text = $this->hideLogins($text);
+		}
 		$text = $this->hidePatterns($text);
 		$text = $this->hideNames($text);
+		if ($byAi && $this->logins) {
+			$text = $this->replace($this->wordPattern(array_map('strval', array_keys($this->logins))), function ($m) {
+				return $this->name($m[0]);
+			}, $text);
+		}
 		$parts = [];
 		foreach ($this->check(preg_split('/\x02(.)(.)\x03/u', $text, -1, PREG_SPLIT_DELIM_CAPTURE)) as $index => $piece) {
 			if ($index % 3 === 0) {
@@ -178,12 +204,12 @@ class AiChatPrivacy
 		return is_string($value) ? $this->$method($value) : $value;
 	}
 
-	/** How many different values are hidden in these texts */
-	public function countIn($texts)
+	/** How many different values are hidden in these texts and the AI's answer */
+	public function countIn($texts, $answer = '')
 	{
 		$found = [];
-		foreach ($texts as $text) {
-			foreach ($this->segments($text) as $part) {
+		foreach (array_merge($texts, [$answer]) as $index => $text) {
+			foreach ($this->segments($text, $index === count($texts)) as $part) {
 				if (is_array($part)) {
 					$found[$part['fake']] = true;
 				}
@@ -307,6 +333,18 @@ class AiChatPrivacy
 
 	private function hideSecrets($text)
 	{
+		// "login: jan / password", "account jan:password"; the name itself is for hideLogins
+		$text = $this->replace('/((?<![\p{L}\p{N}])(?:log[ \-]?in|inlog(?:gegevens)?|account|creds|credentials?|user(?:[ _\-]?name)?|gebruiker(?:snaam)?)[ \t]{0,3}(?:is[ \t]|[:=])?[ \t]{0,3})(' . self::LOGIN . ')([ \t]{0,3}[\/:|][ \t]{0,3})([^\s"\'`<>|\/\x02][^\s"\'`<>|\x02]{3,}+)/iu', function ($m) {
+			$value = rtrim($m[4], '.,?;:)');
+			$address = $m[3] === '/' && strpos($m[2], '.') !== false; // github.com/project1
+			if ($address || ctype_digit($m[2]) || !$this->looksSecret($value) || $this->notSecret($value)) {
+				return $m[0];
+			}
+			if (!$this->isLogin($m[2])) {
+				return $m[1] . $m[2] . $m[3] . $this->secret($value) . substr($m[4], strlen($value));
+			}
+			return $m[1] . $this->login($m[2]) . $m[3] . $this->secret($value) . substr($m[4], strlen($value));
+		}, $text);
 		$text = $this->replace('/(?<![A-Za-z0-9])(?:' . implode('|', self::SECRET_FORMS) . ')/s', function ($m) {
 			return $this->secret($m[0]);
 		}, $text);
@@ -371,6 +409,66 @@ class AiChatPrivacy
 		return $text;
 	}
 
+	private function isLogin($value)
+	{
+		$lower = $this->lower($value);
+		return !preg_match('/^[\d.\-_]+$/', $value)
+			&& !in_array($lower, self::GENERIC, true)
+			&& !in_array($lower, self::STANDARD_LOGINS, true)
+			&& !in_array($lower, self::NO_LOGIN, true)
+			&& !$this->isNever($value)
+			&& !preg_match('/^(?:config|settings|options|process|os|env|this|self|req|request|res|response|session|user|users|account|props|data|params|args|auth|form|event|row|item|obj|input)\./i', $value)
+			&& !preg_match('/^(?:SECRET|user|name|host|mail)[_\-]' . self::CODE . '$/i', $value);
+	}
+
+	private function login($value)
+	{
+		$this->logins[$this->lower($value)] = true;
+		return $this->name($value, 'user');
+	}
+
+	/**
+	 * User names, only where they are used as a login: after a word such as "username", and in places that always hold
+	 * one (ssh jan@..., /home/jan, C:\Users\jan, https://jan:...@). "jan 2026" stays as it is.
+	 */
+	private function hideLogins($text)
+	{
+		$name = self::LOGIN;
+		$word = '(?:' . self::LOGIN_NAME . '|user|usr|login|gebruiker|benutzer)\d{0,3}';
+		$swap = function ($m) {
+			return $this->isLogin($m[2]) ? $m[1] . $this->login($m[2]) : $m[0];
+		};
+		$end = '(?![\p{L}\p{N}_])';
+		foreach ([
+			// https://jan:password@host, https://jan@host
+			'#(://)(' . $name . ')(?=(?::[^\s/@]*+)?@)#u',
+			// ssh jan@host, also with options or a file in between
+			'/((?<![\w\-])(?:ssh|scp|sftp|rsync|mosh|sshfs|ssh-copy-id)[ \t](?:[^\n]{0,200}?[ \t"\'])??)(' . $name . ')(?=@[\w\[\x02])/u',
+			// a terminal prompt (jan@nas:~$) and the log of the SSH server
+			'/((?:^|\n)[ \t]*\[?)(' . $name . ')(?=@[\w.\-]{1,100}+[: ][~\/])/u',
+			'/((?:password|publickey|user) for (?:invalid user )?|session (?:opened|closed) for user |[Ii]nvalid user )(' . $name . ')(?=(?:\(uid=\d+\))?(?: from| by|[ \t]*(?:[\r\n]|$)))/u',
+			'#((?<![\w./])/(?:home|Users)/)(' . $name . ')' . $end . '#u',
+			'/([A-Za-z]:\\\\{1,2}Users\\\\{1,2})(' . $name . ')' . $end . '/iu',
+			'/((?<![\w\-])(?:sudo|mysql\w*|mariadb[\w\-]*|psql|pg_\w+|curl|smbclient)[ \t](?:[^\n]{0,200}?[ \t])??-[uU][ \t]{0,3}["\']?)(' . $name . ')' . $end . '/u',
+			'/((?<![\w\-])chown[ \t]+(?:-\w+[ \t]+)*)(' . $name . ')' . $end . '/u',
+			'/(--(?:' . $word . ')(?:[ \t]+|=)["\']?)(' . $name . ')' . $end . '/iu',
+			// <Username>jan</Username>
+			'/(<[\w:.\-]{0,60}?' . $word . '>)([^<>\x02]{2,64})(?=<\/)/iu',
+			// "username": "jan", user='jan'
+			'/(' . $word . '[\\\\"\'\]]{0,4}[ \t]{0,20}(?:=>|:=|=|:)[ \t]{0,20}\\\\?["\'`])([\p{L}\p{N}_][^"\'`\\\\\n\x02$<>{}()]{1,63})(?=\\\\?["\'`])/iu',
+			// user=jan, login:jan
+			'/(' . $word . '["\'\]]{0,2}[ \t]{0,4}(?:=>|=|:)(?<![=!<>:]=))(' . $name . ')(?![\p{L}\p{N}_@(\[]|:\/\/|->)/iu',
+			// username: jan, username is jan, my login is jan
+			'/((?<![\p{L}\p{N}])(?:' . self::LOGIN_NAME . ')[ \t]*(?:[:=][ \t]+|[ \t](?:is|was|=|ist|war)[ \t:]+)["\'`]?)(' . $name . ')(?![\p{L}\p{N}_@(\[]|:\/\/|->)/iu',
+			'/((?<![\p{L}\p{N}])(?:my|mijn|mein|the|de|het)[ \t]+(?:user|login|gebruiker|benutzer|account)[ \t]+(?:is|was|ist|war)[ \t:]+["\'`]?)(' . $name . ')(?=["\'`]?[ \t]*(?:[.,!?;\n]|$|(?:and|en|und|with|met|mit)[ \t]))/iu',
+			// "login: jan" at the end of a line, or with something hidden behind it
+			'/(' . $word . '["\']?[ \t]{0,20}(?:=>|=|:)[ \t]+)(' . $name . ')(?=[ \t]*(?:[\r\n]|$|#|[,;|&\/]|(?:and|en|und|with|met|mit|pass\w*|pw|wachtwoord)\b|\x02))/iu',
+		] as $pattern) {
+			$text = $this->replace($pattern, $swap, $text);
+		}
+		return $text;
+	}
+
 	// "token: 4096" is an amount
 	private function isCount($name, $value)
 	{
@@ -423,32 +521,45 @@ class AiChatPrivacy
 			$names = array_filter(array_map('strval', array_keys($this->names)), function ($name) {
 				return !$this->isNever($name);
 			});
+			$this->namePattern = [];
 			usort($names, function ($a, $b) {
 				return strlen($b) - strlen($a);
 			});
-			$this->namePattern = [];
 			// in parts, so a long list stays within what one pattern may hold
 			foreach (array_chunk($names, 500) as $chunk) {
-				$this->namePattern[] = '/(?<![\p{L}\p{N}])(?:' . implode('|', array_map(function ($name) {
-					return preg_quote($name, '/');
-				}, $chunk)) . ')(?![\p{L}\p{N}])/iu';
+				$this->namePattern[] = $this->wordPattern($chunk);
 			}
 		}
 		foreach ($this->namePattern as $pattern) {
 			$text = $this->replace($pattern, function ($m) {
-				$category = $this->names[$this->lower($m[0])] ?? 'name';
-				return $this->placeholder($category, $m[0], function ($code, $attempt) use ($category, $m) {
-					// "John", "john" and "JOHN" are the same person
-					$code = $this->code($category, $this->lower($m[0]), $attempt);
-					$fake = $category === 'domain' ? 'domain-' . $code . '.example' : $category . '-' . $code;
-					if ($m[0] === mb_strtoupper($m[0]) && $m[0] !== $this->lower($m[0])) {
-						return strtoupper($fake);
-					}
-					return $m[0] === $this->lower($m[0]) ? $fake : ucfirst($fake);
-				});
+				return $this->name($m[0]);
 			}, $text);
 		}
 		return $text;
+	}
+
+	private function wordPattern($words)
+	{
+		usort($words, function ($a, $b) {
+			return strlen($b) - strlen($a);
+		});
+		return '/(?<![\p{L}\p{N}])(?:' . implode('|', array_map(function ($word) {
+			return preg_quote($word, '/');
+		}, $words)) . ')(?![\p{L}\p{N}])/iu';
+	}
+
+	private function name($text, $category = 'user')
+	{
+		$category = $this->names[$this->lower($text)] ?? $category;
+		return $this->placeholder($category, $text, function ($code, $attempt) use ($category, $text) {
+			// "John", "john" and "JOHN" are the same person
+			$code = $this->code($category, $this->lower($text), $attempt);
+			$fake = $category === 'domain' ? 'domain-' . $code . '.example' : $category . '-' . $code;
+			if ($text === mb_strtoupper($text) && $text !== $this->lower($text)) {
+				return strtoupper($fake);
+			}
+			return $text === $this->lower($text) ? $fake : ucfirst($fake);
+		});
 	}
 
 	private function isIban($value)

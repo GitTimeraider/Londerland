@@ -2182,7 +2182,7 @@ class AiChat extends Londerland
 	{
 		$conversation = '';
 		foreach ($messages as $message) {
-			$text = $this->_aiChatHide(trim((string)$message['content']));
+			$text = $this->_aiChatHide(trim((string)$message['content']), $message['role'] !== 'user');
 			if (mb_strlen($text) > 3000) {
 				$text = mb_substr($text, 0, 3000) . ' [...]';
 			}
@@ -2190,7 +2190,7 @@ class AiChat extends Londerland
 				return $attachment['prompt'] ?? $attachment['name'];
 			}, json_decode($message['attachments'] ?: '[]', true) ?: []);
 			if ($names) {
-				$text .= "\n[" . ($message['role'] === 'user' ? 'Attached: ' : 'Images created: ') . $this->_aiChatHide(implode(', ', $names)) . ']';
+				$text .= "\n[" . ($message['role'] === 'user' ? 'Attached: ' : 'Images created: ') . $this->_aiChatHide(implode(', ', $names), $message['role'] !== 'user') . ']';
 			}
 			$conversation .= strtoupper($message['role']) . ': ' . trim($text) . "\n\n";
 		}
@@ -2198,7 +2198,7 @@ class AiChat extends Londerland
 			'model' => $model,
 			'messages' => [
 				['role' => 'system', 'content' => 'You keep a running summary of a conversation between a USER and an AI ASSISTANT. Combine the summary so far and the new messages into one updated summary. Keep what is needed to carry on the conversation: facts about the user and their setup, decisions, preferences, the names of files, commands and code that matter, and open questions. Leave out small talk. At most 300 words, in the language of the conversation. Answer with the summary only.' . ($this->privacyModel ? ' Copy placeholders such as SECRET_ab2cd3 or user-ab2cd3 exactly as written.' : '')],
-				['role' => 'user', 'content' => ($summary !== '' ? "Summary so far:\n" . $this->_aiChatHide($summary) . "\n\n" : '') . "New messages:\n\n" . $conversation],
+				['role' => 'user', 'content' => ($summary !== '' ? "Summary so far:\n" . $this->_aiChatHide($summary, true) . "\n\n" : '') . "New messages:\n\n" . $conversation],
 			],
 			'max_tokens' => 2000,
 		], max(30, (int)$this->config['AICHAT-requestTimeout']));
@@ -2636,7 +2636,7 @@ class AiChat extends Londerland
 		$question = '';
 		$context = '';
 		foreach ($history as $message) {
-			$context .= strtoupper($message['role']) . ': ' . mb_substr($this->_aiChatHide((string)$message['content']), 0, 800) . "\n";
+			$context .= strtoupper($message['role']) . ': ' . mb_substr($this->_aiChatHide((string)$message['content'], $message['role'] !== 'user'), 0, 800) . "\n";
 			if ($message['role'] === 'user') {
 				$question = (string)$message['content'];
 			}
@@ -3091,7 +3091,7 @@ class AiChat extends Londerland
 		$this->privacyModel = !$this->_aiChatPrivacySkips($model);
 		$this->privacyUserTexts = [];
 		foreach ($this->_aiChatMessages($chat['id']) as $message) {
-			$this->privacy->learn($message['content']);
+			$this->privacy->learn($message['content'], $message['role'] !== 'user');
 			if ($message['role'] !== 'user') {
 				continue;
 			}
@@ -3141,9 +3141,9 @@ class AiChat extends Londerland
 	}
 
 	// A text on its way to the chat model
-	private function _aiChatHide($text)
+	private function _aiChatHide($text, $byAi = false)
 	{
-		return $this->privacyModel ? $this->privacy->hide($text) : $text;
+		return $this->privacyModel ? $this->privacy->hide($text, $byAi) : $text;
 	}
 
 	// A text from the chat model
@@ -3158,7 +3158,7 @@ class AiChat extends Londerland
 		if (!$this->privacy) {
 			return $query;
 		}
-		return $this->privacy->scrub($this->privacyModel ? $query : $this->privacy->hide($query));
+		return $this->privacy->scrub($this->privacyModel ? $query : $this->privacy->hideByAi($query));
 	}
 
 	private function _aiChatPrivacyNote()
@@ -3166,7 +3166,7 @@ class AiChat extends Londerland
 		return 'Privacy mode: some private values in this conversation were replaced by placeholders, such as SECRET_ab2cd3, user-ab2cd3, mail-ab2cd3@example.net, domain-ab2cd3.example and changed IP addresses. The user sees the real values in your answer. Use placeholders exactly as written, as if they were the real values, and do not comment on them.';
 	}
 
-	/** Calls hide or reveal on the arguments (JSON) of tool calls */
+	/** Calls hideByAi or reveal on the arguments (JSON) of tool calls */
 	private function _aiChatMapArguments($calls, $method)
 	{
 		foreach ($this->privacyModel ? $calls : [] as $index => $call) {
@@ -3178,6 +3178,12 @@ class AiChat extends Londerland
 			}
 		}
 		return $calls;
+	}
+
+	// Answers, and the instructions because they hold the summary the AI made of older messages
+	private function _aiChatByAi($message)
+	{
+		return in_array($message['role'], ['assistant', 'system'], true);
 	}
 
 	/** The conversation as the chat model gets it. Throws when something cannot be hidden, so it is not sent */
@@ -3195,15 +3201,16 @@ class AiChat extends Londerland
 			}
 		};
 		foreach ($messages as $message) {
-			$texts($message, function ($text) {
-				$this->privacy->learn($text);
+			$byAi = $this->_aiChatByAi($message);
+			$texts($message, function ($text) use ($byAi) {
+				$this->privacy->learn($text, $byAi);
 				return $text;
 			});
 		}
 		foreach ($messages as $index => $message) {
-			$texts($message, [$this->privacy, 'hide']);
+			$texts($message, [$this->privacy, $this->_aiChatByAi($message) ? 'hideByAi' : 'hide']);
 			if (!empty($message['tool_calls'])) {
-				$message['tool_calls'] = $this->_aiChatMapArguments($message['tool_calls'], 'hide');
+				$message['tool_calls'] = $this->_aiChatMapArguments($message['tool_calls'], 'hideByAi');
 			}
 			$messages[$index] = $message;
 		}
@@ -3236,8 +3243,7 @@ class AiChat extends Londerland
 				$texts[] = $this->_aiChatFileText($file);
 			}
 		}
-		$texts[] = $answer;
-		return ['privacy' => ['hidden' => $this->privacy->countIn($texts), 'skipped' => !$this->privacyModel]];
+		return ['privacy' => ['hidden' => $this->privacy->countIn($texts, $answer), 'skipped' => !$this->privacyModel]];
 	}
 
 	/**
@@ -3260,7 +3266,7 @@ class AiChat extends Londerland
 		$list = [];
 		foreach ($messages as $index => $message) {
 			$text = is_array($message['content']) ? $message['content'][0]['text'] : (string)$message['content'];
-			$parts = $this->privacyModel ? $this->privacy->segments($text) : [$text];
+			$parts = $this->privacyModel ? $this->privacy->segments($text, $this->_aiChatByAi($message)) : [$text];
 			if ($index === 0 && $this->privacyModel && $this->privacy->count()) {
 				$parts[] = ($text !== '' ? "\n\n" : '') . $this->_aiChatPrivacyNote();
 			}
@@ -3847,7 +3853,7 @@ class AiChat extends Londerland
 					$url = 'https://' . $url;
 				}
 				if ($this->privacy) {
-					$url = $this->privacy->revealUrl($this->privacyModel ? $url : $this->privacy->hide($url), $this->privacyUserTexts);
+					$url = $this->privacy->revealUrl($this->privacyModel ? $url : $this->privacy->hideByAi($url), $this->privacyUserTexts);
 				}
 				$offset = max(0, (int)($arguments['offset'] ?? 0));
 				$this->_aiChatSendEvent(['type' => 'status', 'text' => 'Reading ' . (parse_url($url, PHP_URL_HOST) ?: $url)]);
@@ -3883,7 +3889,7 @@ class AiChat extends Londerland
 				}
 				$this->_aiChatSendEvent(['type' => 'status', 'text' => 'Creating image...']);
 				try {
-					$image = $this->_aiChatGenerateImage($this->privacy && !$this->privacyModel ? $this->privacy->hide($prompt) : $prompt);
+					$image = $this->_aiChatGenerateImage($this->privacy && !$this->privacyModel ? $this->privacy->hideByAi($prompt) : $prompt);
 				} catch (RuntimeException $e) {
 					return $e->getMessage();
 				}
@@ -3915,7 +3921,7 @@ class AiChat extends Londerland
 	{
 		$conversation = '';
 		foreach (array_slice($this->_aiChatMessages($chatId), 0, 2) as $message) {
-			$conversation .= strtoupper($message['role']) . ': ' . mb_substr($this->_aiChatHide((string)$message['content']), 0, 1500) . "\n";
+			$conversation .= strtoupper($message['role']) . ': ' . mb_substr($this->_aiChatHide((string)$message['content'], $message['role'] !== 'user'), 0, 1500) . "\n";
 		}
 		[$code, $body, $error] = $this->_aiChatRequest('POST', 'chat/completions', [
 			'model' => $model,
