@@ -17,6 +17,8 @@ $GLOBALS['plugins']['AI Chat'] = array( // Plugin Name
 	'homepage' => false // Is plugin for use on homepage? true or false
 );
 
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'imagemeta.php';
+
 /**
  * Chat with any OpenAI-compatible (/v1/chat/completions) server for logged in users.
  * The browser only talks to these routes; the API key never leaves the server.
@@ -1815,6 +1817,15 @@ class AiChat extends Londerland
 			$this->setAPIResponse('error', 'This file type is not supported. Use images, PDFs, Word, Excel, PowerPoint, OpenDocument or text/code files.', 415);
 			return false;
 		}
+		if ($kind === 'image') {
+			// photos can say where they were taken: only the picture itself is kept
+			$bytes = file_get_contents($path);
+			$stripped = AiChatImageMeta::strip($bytes, $mime);
+			if ($stripped !== $bytes) {
+				file_put_contents($path, $stripped);
+				clearstatcache(true, $path);
+			}
+		}
 		$this->processQueries([[
 			'function' => 'query',
 			'query' => ['INSERT INTO [AICHAT-files]', [
@@ -2150,7 +2161,7 @@ class AiChat extends Londerland
 		}
 		$personal = trim($this->_aiChatGetPrefs()['system_prompt'] ?? '');
 		if ($personal !== '') {
-			$system = trim($system . "\n\n" . 'Instructions from the user ' . $this->user['username'] . ":\n" . $personal);
+			$system = trim($system . "\n\n" . 'Instructions from the user:' . "\n" . $personal);
 		}
 		if ($summary !== '') {
 			$system = trim($system . "\n\n" . "Summary of the earlier part of this conversation (those messages are no longer shown to you):\n" . $summary);
@@ -2174,7 +2185,7 @@ class AiChat extends Londerland
 					} elseif ($this->_aiChatFileKind($file['name'], $file['mime']) === 'image' && filesize($file['fullPath']) > self::MAX_IMAGE_BYTES) {
 						$text .= "\n\n[Image " . $attachment['name'] . ' was left out: it is larger than the AI server accepts]';
 					} elseif ($this->_aiChatFileKind($file['name'], $file['mime']) === 'image') {
-						$parts[] = ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $file['mime'] . ';base64,' . base64_encode(file_get_contents($file['fullPath']))]];
+						$parts[] = ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $file['mime'] . ';base64,' . base64_encode(AiChatImageMeta::strip(file_get_contents($file['fullPath']), $file['mime']))]];
 					} else {
 						$text .= "\n\n<file name=\"" . $file['name'] . "\">\n" . $this->_aiChatFileText($file) . "\n</file>";
 					}
