@@ -34,7 +34,7 @@ You need Git, Docker, Node.js and (for running without Docker) PHP 8.5 with Comp
 - One feature or fix per pull request.
 - Keep the style of the surrounding code (tabs in PHP, Prettier formatting in `js/functions.js`).
 - Check your changes before opening the pull request: `php -l` on changed PHP files, `node --check` on changed JavaScript files,
-  and a quick test in the browser.
+  and a quick test in the browser. For changes to AI Chat's privacy mode also run `php tests/aichat-privacy.php`.
 - Describe what you changed and how you tested it.
 
 By contributing you agree that your work is published under the [GNU General Public License v3.0](LICENSE).
