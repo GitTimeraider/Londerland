@@ -18,7 +18,7 @@ class AiChatPrivacy
 	// names that identify nobody and would also hit ordinary words
 	private const GENERIC = ['admin', 'administrator', 'root', 'user', 'users', 'guest', 'test', 'demo', 'default', 'owner', 'server', 'docker', 'plex', 'media', 'home', 'family', 'system', 'support', 'service', 'local', 'localhost', 'londerland', 'www', 'api', 'null', 'none', 'true', 'false', 'unknown'];
 	// what a password-like setting is called; "tokens" and "max_tokens" are not among them
-	private const KEYWORD = '(?:passw(?:or)?d|passwort|kennwort|wachtwoord|contrase(?:ñ|n)a|passphrase|(?<![a-z])pass|dbpass|pwd|secret[_-]?key(?:[_-]base)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|preshared[_-]?key|encryption[_-]?key|auth[_-]?key|signing[_-]?key|master[_-]?key|credentials?)\d*';
+	private const KEYWORD = '(?:passw(?:or)?d|passwort|kennwort|wachtwoord|contrase(?:ñ|n)a|passphrase|(?<![a-z])(?:db|sql|mysql|root|admin|user|login|smtp|mail|wifi|my)?(?:pass|pw)|(?<![a-z])ww|pincode|pwd|secret[_-]?key(?:[_-]base)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|preshared[_-]?key|encryption[_-]?key|auth[_-]?key|signing[_-]?key|master[_-]?key|credentials?)\d*';
 	// keys that are recognised by their own form, wherever they are
 	private const SECRET_FORMS = [
 		'-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----(?:(?!-----).)*+(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----)?',
@@ -177,6 +177,20 @@ class AiChatPrivacy
 		return is_string($value) ? $this->$method($value) : $value;
 	}
 
+	/** How many different values are hidden in these texts */
+	public function countIn($texts)
+	{
+		$found = [];
+		foreach ($texts as $text) {
+			foreach ($this->segments($text) as $part) {
+				if (is_array($part)) {
+					$found[$part['fake']] = true;
+				}
+			}
+		}
+		return count($found);
+	}
+
 	/** How many different values were replaced so far */
 	public function count()
 	{
@@ -260,8 +274,12 @@ class AiChatPrivacy
 		if ($this->isNever($value)) {
 			return $value;
 		}
-		if (strlen($value) >= 8 && $this->looksSecret($value)) {
-			$this->secrets[$value] = true;
+		// from here on it is also hidden where it stands alone, such as in the AI's own answer; also without the "!" that
+		// may only have ended the sentence
+		foreach ([$value, rtrim($value, '.,!?;:')] as $form) {
+			if (strlen($form) >= 5 && !in_array(strtolower($form), self::GENERIC, true)) {
+				$this->secrets[$form] = true;
+			}
 		}
 		return $this->placeholder('secret', $value, function ($code) {
 			return 'SECRET_' . $code;
@@ -282,7 +300,7 @@ class AiChatPrivacy
 			|| preg_match('/^(?:\$|%\w+%$|<|\{|\[|\(|!secret\b|!env|!vault|\*+$|x+$|\.+$|-+$)/i', $value)
 			|| preg_match('/^[a-z_][\w]*(?:\(|\[|->|::|\??\.[a-z_]+(?:[.(\[]|$))/i', $value)
 			|| preg_match('#^(?:\./|/(?:run|etc|var|home|mnt|config|data|opt|usr|root|app)/)#', $value)
-			|| preg_match('/^(?:string|str|text|int|integer|number|bool|boolean|any|object|array|null|nil|none|undefined|true|false|yes|no|on|off|optional|required|varchar|char|password|passwd|token|secret|function|async|await|new|return|this|self|SECRET_' . self::CODE . ')\b[,;?|]?$/i', $value)
+			|| preg_match('/^(?:string|str|text|int|integer|number|bool|boolean|any|object|array|null|nil|none|undefined|true|false|yes|no|on|off|optional|required|nullable|varchar|char|password|passwd|token|secret|function|async|await|new|return|this|self|SECRET_' . self::CODE . ')\b(?:[,;?]|\|.*)?$/i', $value)
 			|| preg_match('/^SECRET_' . self::CODE . '/', $value);
 	}
 
@@ -320,8 +338,9 @@ class AiChatPrivacy
 		}, $text);
 		// anywhere else: ?token=..., password=... in a sentence or connection string
 		$text = $this->replace('/(' . self::KEYWORD . '["\'\]]{0,2}[ \t]{0,4}(=>|:=|=|:)[ \t]{0,4})(?![=:"\'`\/])([^\s"\'`<>,;&|)\]}\x02]{3,}+)/iu', function ($m) {
-			$value = rtrim($m[3], '.!?');
-			$certain = $this->looksSecret($value) || ($m[2] === '=' && substr($m[1], -1) === '=');
+			$value = rtrim($m[3], '.?');
+			// "PW=word" and "PW:word"; with a space after it, "password: word" can be an ordinary sentence
+			$certain = $this->looksSecret($value) || in_array(substr($m[1], -1), ['=', ':'], true);
 			return !$certain || $this->notSecret($value) || $this->isCount($m[1], $value) ? $m[0] : $m[1] . $this->secret($value) . substr($m[3], strlen($value));
 		}, $text);
 		// --password value, -u name:password
@@ -333,7 +352,7 @@ class AiChatPrivacy
 		}, $text);
 		// "my password is hunter2"
 		$text = $this->replace('/\b(' . self::KEYWORD . '[ \t]+(?:is|was|ist|war|to|naar)[ \t:]+["\'`]?)([^\s"\'`\x02]{4,300}+)/iu', function ($m) {
-			$value = rtrim($m[2], '.,!?;:)');
+			$value = rtrim($m[2], '.,?;:)');
 			return !$this->looksSecret($value) || $this->notSecret($value) ? $m[0] : $m[1] . $this->secret($value) . substr($m[2], strlen($value));
 		}, $text);
 		// the saved keys of Londerland, and secrets found above, wherever they stand alone

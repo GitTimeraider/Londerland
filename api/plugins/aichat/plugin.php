@@ -3217,10 +3217,27 @@ class AiChat extends Londerland
 		return $messages;
 	}
 
-	// Kept with the answer: how many values were hidden
-	private function _aiChatPrivacyMeta()
+	// Kept with the answer: how many different values were hidden in this question (with its files) and its answer
+	private function _aiChatPrivacyMeta($chatId, $answer = '')
 	{
-		return $this->privacy ? ['privacy' => ['hidden' => $this->privacy->count(), 'skipped' => !$this->privacyModel]] : [];
+		if (!$this->privacy) {
+			return [];
+		}
+		$texts = [];
+		foreach ($this->_aiChatMessages($chatId) as $message) {
+			if ($message['role'] === 'user') {
+				$texts = [(string)$message['content']];
+				$attachments = json_decode($message['attachments'] ?: '[]', true) ?: [];
+			}
+		}
+		foreach ($attachments ?? [] as $attachment) {
+			if (($attachment['kind'] ?? '') !== 'image' && ($file = $this->_aiChatFindFile($attachment['id']))) {
+				$texts[] = $file['name'];
+				$texts[] = $this->_aiChatFileText($file);
+			}
+		}
+		$texts[] = $answer;
+		return ['privacy' => ['hidden' => $this->privacy->countIn($texts), 'skipped' => !$this->privacyModel]];
 	}
 
 	/**
@@ -3621,7 +3638,7 @@ class AiChat extends Londerland
 				exit;
 			}
 			$this->_aiChatSendEvent(['type' => 'image', 'image' => $image]);
-			$stored = $this->_aiChatInsertMessage($chatId, 'assistant', '', [$image], trim($this->config['AICHAT-imageModel']) ?: 'image', null, ['image' => true] + $this->_aiChatPrivacyMeta());
+			$stored = $this->_aiChatInsertMessage($chatId, 'assistant', '', [$image], trim($this->config['AICHAT-imageModel']) ?: 'image', null, ['image' => true] + $this->_aiChatPrivacyMeta($chatId));
 			$this->_aiChatSendEvent(['type' => 'done', 'message' => $stored]);
 			$this->_aiChatFinishTitle($chat, $chatId, $model, $prompt);
 			exit;
@@ -3789,7 +3806,7 @@ class AiChat extends Londerland
 			$meta['sources'] = $sources;
 			$meta['searches'] = $searches;
 		}
-		$meta += $this->_aiChatPrivacyMeta();
+		$meta += $this->_aiChatPrivacyMeta($chatId, $answer);
 		$stored = $this->_aiChatInsertMessage($chatId, 'assistant', trim($answer), $images, $model, $reasoning !== '' ? $reasoning : null, $meta ?: null);
 		$this->_aiChatSendEvent(['type' => 'done', 'message' => $stored]);
 		if ($aborted) {

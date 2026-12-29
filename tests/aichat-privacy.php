@@ -50,6 +50,8 @@ $hidden = [
 	'curl -u' => ['curl -u bob:hunter2 http://x', ['hunter2']],
 	'bearer' => ['curl -H "Authorization: Bearer abcdef0123456789abcdef"', ['abcdef0123456789abcdef']],
 	'sentence' => ['My password is Tr0ub4dor&3. Is that ok?', ['Tr0ub4dor']],
+	'short names, ! at the end' => ['And who about PW=test123! .. DBPASS:lekkeryoh!! en wachtwoord is test12344!', ['test123', 'lekkeryoh', 'test12344', '!']],
+	'ordinary word as password' => ['PW:welkom en userpass=zomer, ww=konijn', ['welkom', 'zomer', 'konijn']],
 	'dutch' => ['wachtwoord: Geheim123 werkt niet', ['Geheim123']],
 	'github' => ['ghp_' . str_repeat('aB3', 12), ['ghp_aB3']],
 	'openai' => ['use sk-proj-abcdefghijklmnopqrstuvwx1234 please', ['sk-proj-abc']],
@@ -100,6 +102,7 @@ $kept = [
 	'10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 are private', 'git clone git@github.com:foo/bar.git', 'me@example.com',
 	'the admin user', 'johnny and smithhome', 'commit 3c526771f0aa', 'user-friendly host-header name-server', 'order 1234 5678 9012 3456',
 	'192.168.99.1 keepme@mail.org', 'https://github.com/foo/bar?tab=readme', 'ünïcödé 日本語 🙂', '00:00:00:00:00:00',
+	'compass: north, bypass=true, www.example.com, pw: the short form of password', 'password:required|min:8',
 	'http://localhost:8080/a:b@c', "SECRET_KEY = config('SECRET_KEY')",
 ];
 foreach ($kept as $text) {
@@ -142,6 +145,17 @@ $p = privacy();
 $gatewayFake = preg_replace('/\d+$/', '1', $p->hide('192.168.50.20'));
 check('an address the AI worked out itself', $p->reveal("gateway $gatewayFake") === 'gateway 192.168.50.1');
 check('an example of the AI itself', $p->reveal('for example 192.168.1.1') === 'for example 192.168.1.1');
+
+/* ---- the AI repeats a password without its name, and the number under an answer ---- */
+$p = privacy();
+$question = 'PW=test123! DBPASS:lekkeryoh!! wachtwoord is test12344! PW:welkom';
+$answer = '| `test123!` | `lekkeryoh!!` | `test12344` | welkom |';
+$p->learn($question);
+check('repeated by the AI', !preg_match('/test123|lekkeryoh|welkom/', $p->hide($answer)), $p->hide($answer));
+check('repeated: comes back', $p->reveal($p->hide($answer)) === $answer);
+$p = privacy();
+$p->hide('john 192.168.1.20 bob@gmail.com');
+check('counts only the given texts', $p->countIn(['ask john', 'john and 192.168.7.7']) === 2 && $p->countIn(['nothing']) === 0);
 
 /* ---- how the AI may write placeholders ---- */
 $p = privacy();

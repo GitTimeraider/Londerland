@@ -558,8 +558,8 @@ Fake IP addresses keep the structure of your network: devices in the same subnet
 - Per chat: the **Privacy** button (shield) in the chat box turns it on or off, whatever the default is. Turning it off
   in a chat with messages asks first, because those go along with the real values from then on.
 
-**What the AI sees** in the chat's ⋮ menu, or a click on "values hidden from the AI" under an answer, shows the
-conversation exactly as it is sent.
+**What the AI sees** in the chat's ⋮ menu, or a click on "values hidden from the AI here" under an answer, shows the
+conversation exactly as it is sent. The number counts that question (with its files) and answer, not the whole chat.
 
 Good to know:
 
