@@ -19,6 +19,7 @@
 		pending: [], // attachments waiting to be sent: { id, name, mime, kind, uploading, localUrl }
 		controller: null, // AbortController of the running answer
 		watchTimer: null, // checks on an answer the server writes for a chat opened later (see watchGenerating)
+		titleTimers: {}, // chat id => timer, for chats left while they were answering (see watchTitle)
 		search: '',
 		librariesLoaded: null,
 		modelSelect: null,
@@ -825,13 +826,48 @@
 	// Leaving a chat while it answers (another chat, a new chat): the server keeps writing the answer, and the
 	// chat shows it again when it is opened
 	function detachAnswer() {
+		const detached = !!state.controller;
 		if (state.controller) {
 			const controller = state.controller;
 			controller.detached = true;
 			state.controller = null;
 			controller.abort();
 		}
+		if (state.chat && (detached || state.chat.generating)) {
+			watchTitle(state.chat.id);
+		}
 		clearTimeout(state.watchTimer);
+	}
+
+	// A new chat gets its title after its first answer: once the server is done with a chat that was left while it
+	// answered, show that title in the history
+	function watchTitle(id, failures = 0) {
+		clearTimeout(state.titleTimers[id]);
+		state.titleTimers[id] = setTimeout(async function () {
+			delete state.titleTimers[id];
+			// deleted, or open again (then the chat itself keeps the title up to date)
+			if (!state.chats.some((c) => c.id === id) || (state.chat && state.chat.id === id)) {
+				return;
+			}
+			let chat;
+			try {
+				chat = (await api('GET', 'chats/' + id)).data;
+			} catch (error) {
+				if (failures < 5) {
+					watchTitle(id, failures + 1);
+				}
+				return;
+			}
+			if (chat.generating) {
+				watchTitle(id);
+				return;
+			}
+			const listed = state.chats.find((c) => c.id === id);
+			if (listed && listed.title !== chat.title) {
+				listed.title = chat.title;
+				renderChatList();
+			}
+		}, 3000);
 	}
 
 	function showWelcome() {
@@ -2190,12 +2226,11 @@
 			}
 		});
 		$panel.on('click', '.aichat-new', function () {
-			if (!state.controller) {
-				showWelcome();
-				$panel.find('.aichat-input').trigger('focus');
-				if (isCompact()) {
-					$panel.addClass('aichat-sidebar-hidden');
-				}
+			// also while an answer is being written: showWelcome() leaves that one to the server
+			showWelcome();
+			$panel.find('.aichat-input').trigger('focus');
+			if (isCompact()) {
+				$panel.addClass('aichat-sidebar-hidden');
 			}
 		});
 		$panel.on('click keydown', '.aichat-chat-item', function (e) {
