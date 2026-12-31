@@ -79,9 +79,6 @@ const ownFiles = [
 	['js/palette.js', 'js/palette.min.js'],
 	// not part of the start-up file either: fetched the first time an easter egg is found
 	['js/eastereggs.js', 'js/eastereggs.min.js'],
-	// settings pages, fetched when they are opened: the page editor and the visitor statistics
-	['js/pages.js', 'js/pages.min.js'],
-	['js/visitors.js', 'js/visitors.min.js'],
 ];
 
 

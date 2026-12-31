@@ -14,7 +14,6 @@ class Londerland
 	use NormalFunctions;
 	use OIDCFunctions;
 	use OptionsFunction;
-	use PageFunctions;
 	use LonderlandFunctions;
 	use LoginNetworkFunctions;
 	use SSOFunctions;
@@ -22,13 +21,12 @@ class Londerland
 	use StyleFunctions;
 	use TokenFunctions;
 	use UpgradeFunctions;
-	use VisitorFunctions;
 
 
 
 	// ===================================
 	// Londerland Version
-	public $version = '2.2.5';
+	public $version = '2.2.6';
 	// ===================================
 	// Quick php Version check
 	public $minimumPHP = '7.4';
@@ -2954,12 +2952,6 @@ HTML;
 				'anchor' => 'settings-tab-editor-categories-anchor',
 				'name' => 'Categories'
 			],
-			[
-				'active' => false,
-				'api' => 'api/v2/page/settings_tab_editor_pages',
-				'anchor' => 'settings-tab-editor-pages-anchor',
-				'name' => 'Pages'
-			],
 		];
 		$systemSettingsMenu = [
 			[
@@ -2991,12 +2983,6 @@ HTML;
 				'api' => 'api/v2/page/settings_settings_backup',
 				'anchor' => 'settings-settings-backup-anchor',
 				'name' => 'Backup'
-			],
-			[
-				'active' => false,
-				'api' => 'api/v2/page/settings_settings_visitors',
-				'anchor' => 'settings-settings-visitors-anchor',
-				'name' => 'Visitors'
 			],
 		];
 		// Co-admins see the settings, but who did what is for admins
@@ -4597,7 +4583,6 @@ HTML;
 				'minimalLoginScreen' => $this->config['minimalLoginScreen'],
 				'easterEggs' => (bool)$this->config['easterEggs'],
 				'style' => $this->styleSettings(),
-				'visitorStats' => $this->visitorStatsActive(),
 				'unsortedTabs' => $this->config['unsortedTabs'],
 				'groupDefaultTab' => (string)($this->config['defaultTabGroup-' . (int)($this->user['groupID'] ?? 999)] ?? ''),
 				'authType' => $this->config['authType'],

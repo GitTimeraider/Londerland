@@ -340,7 +340,7 @@ class AiChat extends Londerland
 				'placeholder' => 'Empty = all allowed models'
 			);
 		}
-		return array(
+		$sections = array(
 			'custom' => '
 				<div class="row">
 					<div class="col-xl-12">
@@ -886,6 +886,30 @@ class AiChat extends Londerland
 				),
 			)
 		);
+
+		// Few tabs with titled sections in them. A new section goes into one of these tabs; one that is forgotten here
+		// still shows, as a tab of its own
+		$tabs = array(
+			'Connection' => array('Connection', 'Models', 'Usage Limits'),
+			'Chat' => array('Chat', 'Uploads', 'Chat Button'),
+			'Access' => array('Groups', 'Sharing'),
+			'Privacy' => array('Privacy'),
+			'Web & Tools' => array('Web Search', 'Tools (MCP)'),
+			'Voice & Images' => array('Voice', 'Images'),
+		);
+		$settings = array('custom' => $sections['custom']);
+		unset($sections['custom']);
+		foreach ($tabs as $tab => $names) {
+			$settings[$tab] = array();
+			foreach ($names as $name) {
+				if (count($names) > 1) {
+					$settings[$tab][] = array('type' => 'heading', 'label' => $name);
+				}
+				$settings[$tab] = array_merge($settings[$tab], $sections[$name]);
+				unset($sections[$name]);
+			}
+		}
+		return $settings + $sections;
 	}
 
 	/* ===================== public links ===================== */
