@@ -1053,7 +1053,7 @@ $(document).on('change keydown', '.addFormTick :input', function(e) {
                 // Built-in themes are made for either the Light or the Dark style: switch it along
                 let style = response.data[value]['style'];
                 let $style = $('.styleChanger');
-                if (style && $style.length && $style.val() !== style) {
+                if (style && $style.length && $style.val() !== style && $style.val() !== 'auto') {
                     $style.val(style).trigger('change');
                 }
             }catch(e) {

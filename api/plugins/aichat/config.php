@@ -60,6 +60,16 @@ return array(
 	'AICHAT-imageModel' => 'gpt-image-1',
 	'AICHAT-imageSize' => '1024x1024',
 	'AICHAT-imageAuto' => false,
+	// Voice: dictation off, browser or server; reading aloud off, browser (voices of the device) or server
+	'AICHAT-voiceInput-include' => 'off',
+	'AICHAT-voiceOutput-include' => 'browser',
+	'AICHAT-voiceBaseUrl' => '',
+	'AICHAT-voiceApiKey' => '',
+	'AICHAT-voiceInputModel' => 'whisper-1',
+	'AICHAT-voiceOutputModel' => 'tts-1',
+	'AICHAT-voiceName' => 'alloy',
+	// The voice server also in chats with privacy mode (nothing can be hidden in sound)
+	'AICHAT-voicePrivate-include' => false,
 	// Usage limits from an OmniRoute server: off, admin (admins and co-admins) or all (everyone with the chat)
 	'AICHAT-usage-include' => 'off',
 	'AICHAT-usageUrl' => '',

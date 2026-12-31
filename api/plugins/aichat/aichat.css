@@ -1178,3 +1178,72 @@ body.aichat-enabled .toast-container.bottom-0.end-0 {
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--aichat-danger);
 }
+
+/* Tools (MCP): the question whether a tool may be used, and what was used for an answer */
+.aichat-approval {
+  padding: 12px 14px;
+  margin: 8px 0;
+  background: var(--aichat-surface);
+  border: 1px solid var(--aichat-accent);
+  border-radius: 8px;
+}
+.aichat-approval pre,
+.aichat-tools-used pre {
+  max-height: 220px;
+  padding: 8px 10px;
+  margin: 8px 0;
+  overflow: auto;
+  font-size: 12px;
+  color: var(--aichat-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--aichat-bg);
+  border: 1px solid var(--aichat-border);
+  border-radius: 6px;
+}
+.aichat-approval-warning {
+  margin-bottom: 8px;
+  color: var(--aichat-danger);
+}
+.aichat-approval-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.aichat-tools-used {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--aichat-muted);
+}
+.aichat-tools-used summary {
+  cursor: pointer;
+}
+.aichat-tools-used ul {
+  padding: 0;
+  margin: 6px 0 0;
+  list-style: none;
+}
+.aichat-dictate.recording {
+  color: var(--aichat-danger);
+}
+.aichat-dictate {
+  margin-left: auto;
+}
+
+/* Tool servers in the plugin settings */
+.aichat-mcp-server {
+  margin-bottom: 12px;
+}
+.aichat-mcp-description {
+  max-height: 120px;
+  overflow-y: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.aichat-mcp-mode {
+  width: 160px;
+}
+.aichat-mcp-server .form-check-input {
+  border: 1px solid currentColor;
+}

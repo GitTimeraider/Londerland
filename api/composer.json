@@ -16,7 +16,8 @@
     "monolog/monolog": "^3.12",
     "directorytree/ldaprecord": "^4.1",
     "dragonmantank/cron-expression": "^3.6",
-    "smalot/pdfparser": "^2"
+    "smalot/pdfparser": "^2",
+    "league/commonmark": "^2.7"
   },
   "config": {
     "platform": {

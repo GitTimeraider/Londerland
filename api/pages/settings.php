@@ -64,6 +64,9 @@ function get_page_settings($Londerland)
 							<div role="tabpanel" class="tab-pane fade" id="settings-tab-editor-categories">
 								<h2 lang="en">Loading...</h2>
 							</div>
+							<div role="tabpanel" class="tab-pane fade" id="settings-tab-editor-pages">
+								<h2 lang="en">Loading...</h2>
+							</div>
 						</div>
 					</section>
 					<! -- Customize -->
@@ -139,6 +142,10 @@ function get_page_settings($Londerland)
 								<div class="clearfix"></div>
 							</div>
 							<div role="tabpanel" class="tab-pane fade" id="settings-settings-backup">
+								<h2 lang="en">Loading...</h2>
+								<div class="clearfix"></div>
+							</div>
+							<div role="tabpanel" class="tab-pane fade" id="settings-settings-visitors">
 								<h2 lang="en">Loading...</h2>
 								<div class="clearfix"></div>
 							</div>

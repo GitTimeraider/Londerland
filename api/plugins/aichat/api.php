@@ -109,6 +109,7 @@ $app->get('/plugins/aichat/models', function ($request, $response, $args) {
 				'prefs' => $AiChat->_aiChatGetPrefs(),
 				'webTools' => (bool)$AiChat->config['AICHAT-searchAuto'],
 				'privacy' => $AiChat->_aiChatPrivacyInfo($models['models']),
+				'toolServers' => $AiChat->_aiChatMcpAvailable(),
 			];
 		}
 	}
@@ -194,6 +195,81 @@ $app->delete('/plugins/aichat/folders/{id}', function ($request, $response, $arg
 		$AiChat->_aiChatDeleteFolder($args['id']);
 	}
 	return aiChatJsonResponse($response);
+});
+// A new chat with the messages up to and including one of them
+$app->post('/plugins/aichat/chats/{id}/branch', function ($request, $response, $args) {
+	$AiChat = new AiChat();
+	if ($AiChat->_aiChatAccess($request)) {
+		$data = $AiChat->apiData($request);
+		$AiChat->_aiChatBranch($args['id'], is_scalar($data['message'] ?? null) ? $data['message'] : 0);
+	}
+	return aiChatJsonResponse($response);
+});
+// The user allows or refuses a tool call the answer is waiting for
+$app->post('/plugins/aichat/chats/{id}/approve', function ($request, $response, $args) {
+	$AiChat = new AiChat();
+	if ($AiChat->_aiChatAccess($request)) {
+		$AiChat->_aiChatMcpApprove($args['id'], (array)$AiChat->apiData($request));
+	}
+	return aiChatJsonResponse($response);
+});
+// Voice: a recording to text, and (a part of) an answer to sound
+$app->post('/plugins/aichat/voice/transcribe', function ($request, $response, $args) {
+	$AiChat = new AiChat();
+	if ($AiChat->_aiChatAccess($request)) {
+		$result = $AiChat->_aiChatTranscribe($request);
+		if ($result !== false) {
+			$GLOBALS['api']['response']['data'] = $result;
+		}
+	}
+	return aiChatJsonResponse($response);
+});
+$app->post('/plugins/aichat/messages/{id}/speech', function ($request, $response, $args) {
+	$AiChat = new AiChat();
+	if ($AiChat->_aiChatAccess($request)) {
+		$speech = $AiChat->_aiChatSpeech($args['id'], (array)$AiChat->apiData($request));
+		if ($speech !== false) {
+			$response->getBody()->write($speech[0]);
+			return $response
+				->withHeader('Content-Type', 'audio/mpeg')
+				->withHeader('X-Speech-Parts', (string)$speech[1])
+				->withHeader('X-Content-Type-Options', 'nosniff')
+				->withHeader('Cache-Control', 'private, no-store');
+		}
+	}
+	return aiChatJsonResponse($response);
+});
+// Tool servers (MCP), admins only
+function aiChatMcpRoute($app, $method, $path, $callback)
+{
+	$app->$method('/plugins/aichat/mcp' . $path, function ($request, $response, $args) use ($callback) {
+		$AiChat = new AiChat();
+		if ($AiChat->_aiChatAdminAccess($request)) {
+			$result = $callback($AiChat, $request->getMethod() === 'GET' ? [] : (array)$AiChat->apiData($request), $args);
+			if ($result !== false) {
+				$GLOBALS['api']['response']['data'] = $result;
+			}
+		}
+		return aiChatJsonResponse($response);
+	});
+}
+aiChatMcpRoute($app, 'get', '', function ($AiChat) {
+	return $AiChat->_aiChatMcpList();
+});
+aiChatMcpRoute($app, 'post', '', function ($AiChat, $data) {
+	return $AiChat->_aiChatMcpSave(null, $data);
+});
+aiChatMcpRoute($app, 'put', '/{id:[0-9]+}', function ($AiChat, $data, $args) {
+	return $AiChat->_aiChatMcpSave($args['id'], $data);
+});
+aiChatMcpRoute($app, 'delete', '/{id:[0-9]+}', function ($AiChat, $data, $args) {
+	return $AiChat->_aiChatMcpDelete($args['id']);
+});
+aiChatMcpRoute($app, 'post', '/{id:[0-9]+}/refresh', function ($AiChat, $data, $args) {
+	return $AiChat->_aiChatMcpRefresh($args['id']);
+});
+aiChatMcpRoute($app, 'put', '/{id:[0-9]+}/tools', function ($AiChat, $data, $args) {
+	return $AiChat->_aiChatMcpSetModes($args['id'], $data['modes'] ?? []);
 });
 // Streams the answer as server-sent events; only falls back to JSON when the request is refused
 $app->post('/plugins/aichat/chats/{id}/stream', function ($request, $response, $args) {

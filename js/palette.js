@@ -106,6 +106,13 @@
 		return { key: 'cmd:' + key, kind: t('Action'), title: t(title), subtitle: '', icon: '<i class="' + icon + ' fa-fw"></i>', keywords: keywords || '', run: run, available: available };
 	}
 
+	function styleCommand(choice, title, icon) {
+		return command('style-' + (choice || 'site'), title, icon, function () { chooseStyle(choice); }, 'theme mode colours', function () {
+			const style = activeInfo.settings.misc.style || {};
+			return style.canChoose === true && (choice || null) !== (style.choice || null);
+		});
+	}
+
 	function settingsItem(key, main, sub, title, keywords, level) {
 		return {
 			key: 'settings:' + key,
@@ -150,8 +157,13 @@
 			command('lock', 'Lock screen', 'ti-lock', function () { lock(); }, '', function () { return loggedIn; }),
 			command('logout', 'Log out', 'fa fa-sign-out', function () { logout(); }, 'sign out', function () { return loggedIn; }),
 			command('login', 'Log in', 'fa fa-sign-in', function () { $('.show-login').first().trigger('click'); }, 'sign in register', function () { return !loggedIn; }),
+			styleCommand('light', 'Style: light', 'fa fa-sun-o'),
+			styleCommand('dark', 'Style: dark', 'fa fa-moon-o'),
+			styleCommand('auto', 'Style: follow the device', 'fa fa-adjust'),
+			styleCommand(null, "Style: the site's own", 'fa fa-undo'),
 			settingsItem('tabs', 'tab-editor', 'settings-tab-editor-tabs-anchor', 'Tab Editor: Tabs', 'add tab edit'),
 			settingsItem('categories', 'tab-editor', 'settings-tab-editor-categories-anchor', 'Tab Editor: Categories'),
+			settingsItem('pages', 'tab-editor', 'settings-tab-editor-pages-anchor', 'Tab Editor: Pages', 'write page markdown text content editor'),
 			settingsItem('appearance', 'customize', 'settings-customize-appearance-anchor', 'Customize: Appearance', 'theme colours colors logo title css javascript login favicon'),
 			settingsItem('website', 'customize', 'settings-customize-site-anchor', 'Customize: Website', 'announcement banner seo robots sitemap security.txt'),
 			settingsItem('users', 'user-management', 'settings-user-manage-users-anchor', 'User Management: Users', 'accounts'),
@@ -163,6 +175,7 @@
 			settingsItem('sso', 'system-settings', 'settings-settings-sso-anchor', 'System Settings: SSO', 'single sign-on oidc'),
 			settingsItem('logs', 'system-settings', 'settings-settings-logs-anchor', 'System Settings: Logs'),
 			settingsItem('backup', 'system-settings', 'settings-settings-backup-anchor', 'System Settings: Backup'),
+			settingsItem('visitors', 'system-settings', 'settings-settings-visitors-anchor', 'System Settings: Visitors', 'statistics analytics visits'),
 			settingsItem('audit', 'system-settings', 'settings-settings-audit-anchor', 'System Settings: Audit Log', 'who changed history security', 0),
 			settingsItem('about', 'system-settings', 'settings-settings-about-anchor', 'System Settings: About', 'version'),
 		];
