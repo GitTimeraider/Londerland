@@ -33,6 +33,10 @@ if ($Londerland->isLocalOrServer() && $Londerland->hasDB()) {
 		}
 	}
 	// End Auto-backup Cron
+	// Visitor statistics: remove the codes of earlier days and counts past the chosen number of days
+	$scheduler->call(function () use ($Londerland) {
+		return $Londerland->visitorCleanup();
+	})->at('7 * * * *');
 	// Add plugin cron
 	$Londerland->log('Cron')->debug('Checking if any plugins have cron jobs');
 	foreach ($GLOBALS['cron'] as $cronJob) {

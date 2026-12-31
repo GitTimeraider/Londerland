@@ -645,6 +645,7 @@ function switchTab(id) {
   }
   if (type !== 2 && type !== "plugin") {
     setHash(tabInfo.name);
+    visitorHit("tab", { tab: tabInfo.id });
   }
   switch (type) {
     case 0:
@@ -2668,6 +2669,8 @@ function userMenu(user) {
 					<li><hr class="dropdown-divider"></li>
 					<li><a href="javascript:void(0)" onclick="lock();"><i class="ti-lock fa-fw"></i> <span lang="en">Lock Screen</span></a></li>
 					${showDebug}
+					<li><hr class="dropdown-divider"></li>
+					${styleChoiceMenu()}
 					<li><a href="javascript:void(0)" onclick="logout();"><i class="fa fa-sign-out fa-fw"></i> <span lang="en">Logout</span></a></li>
 				</ul><!-- /.dropdown-user -->
 			</li><!-- /.dropdown -->
@@ -2712,6 +2715,7 @@ function userMenu(user) {
 							</div>
 						</li>
 						<li><hr class="dropdown-divider"></li>
+						${styleChoiceMenu()}
 						<li class="append-menu"><a href="javascript:void(0)" class="show-login"><i class="fa fa-sign-in fa-fw"></i> <span lang="en">Login/Register</span></a></li>
 					</ul><!-- /.dropdown-user -->
 				</li><!-- /.dropdown -->
@@ -3907,6 +3911,9 @@ var auditLogLabels = {
   "tab.update": "Changed tab",
   "tab.delete": "Deleted tab",
   "tab.reorder": "Sorted tabs",
+  "page.create": "Added page",
+  "page.update": "Changed page",
+  "page.delete": "Deleted page",
   "category.create": "Added category",
   "category.update": "Changed category",
   "category.delete": "Deleted category",
@@ -3923,11 +3930,17 @@ var auditLogLabels = {
   "plugin.enable": "Enabled plugin",
   "plugin.disable": "Disabled plugin",
   "plugin.reset": "Reset plugin data",
+  "plugin.mcp_create": "Added AI tool server",
+  "plugin.mcp_update": "Changed AI tool server",
+  "plugin.mcp_delete": "Deleted AI tool server",
+  "plugin.mcp_tools": "Changed AI tools",
+  "plugin.mcp_call": "AI used a tool",
   "image.upload": "Uploaded image",
   "image.delete": "Deleted image",
   "backup.create": "Created backup",
   "backup.delete": "Deleted backup",
   "audit.clear": "Cleared the audit log",
+  "visitors.clear": "Cleared the visitor statistics",
 };
 function auditLogEscape(value) {
   return $("<div>")
@@ -5207,7 +5220,126 @@ function changeTheme(theme) {
     "color: #AD80FD; background: white; font-weight: 700;"
   );
 }
+// Light, dark or auto (the device decides): the stylesheets the server puts in the page with styleTags() and themeTags()
+// (style-functions.php), changed in the open page
+function applyStyle(mode) {
+  const info = activeInfo.settings.misc.style;
+  const version = "?v=" + activeInfo.version;
+  const media = {
+    dark: "(prefers-color-scheme: dark)",
+    light: "not all and (prefers-color-scheme: dark)",
+  };
+  const theme = (style) =>
+    style === info.site && mode !== "auto" ? info.siteTheme : info[style];
+  const set = function (id, href, mediaQuery) {
+    const link = document.getElementById(id);
+    // the same file again would drop it while it downloads, and make the page jump
+    if ((link.getAttribute("href") || "").split("?")[0] !== href) {
+      link.setAttribute("href", href + version);
+    }
+    link.media = mediaQuery;
+  };
+  $("#style-light, #theme-light").remove();
+  if (mode === "auto") {
+    $("#style").after('<link id="style-light" rel="stylesheet">');
+    $("#theme").after('<link id="theme-light" rel="stylesheet">');
+    set("style-light", "css/light.min.css", media.light);
+    set("theme-light", theme("light") + ".css", media.light);
+    set("style", "css/dark.min.css", media.dark);
+    set("theme", theme("dark") + ".css", media.dark);
+    return;
+  }
+  set("style", "css/" + (mode === "light" ? "light" : "dark") + ".min.css", "all");
+  set("theme", theme(mode) + ".css", "all");
+}
+// The visitor's own choice; null = the site's style again. Kept in a cookie, so the server sends the right colours at once
+function chooseStyle(choice) {
+  const info = activeInfo.settings.misc.style;
+  const path = location.pathname.replace(/[^/]*$/, "");
+  document.cookie =
+    "londerland_style=" +
+    (choice || "") +
+    "; path=" +
+    path +
+    "; max-age=" +
+    (choice ? 31536000 : 0) +
+    "; SameSite=Lax" +
+    (location.protocol === "https:" ? "; Secure" : "");
+  info.choice = choice || null;
+  activeInfo.style = choice || info.site;
+  applyStyle(activeInfo.style);
+  updateStyleButtons();
+}
+function updateStyleButtons() {
+  const info = activeInfo.settings.misc.style;
+  $(".style-choice button").each(function () {
+    const on = ($(this).attr("data-style") || null) === info.choice;
+    $(this).toggleClass("active", on).attr("aria-pressed", String(on));
+  });
+}
+function styleChoiceMenu() {
+  const info = activeInfo.settings.misc.style;
+  if (!info || !info.canChoose) {
+    return "";
+  }
+  const button = (choice, icon, label) =>
+    `<button type="button" data-style="${choice}" class="btn btn-sm btn-secondary${(choice || null) === info.choice ? " active" : ""}" aria-pressed="${(choice || null) === info.choice}" title="${label}" aria-label="${label}"><i class="fa ${icon}"></i></button>`;
+  return (
+    '<li class="style-choice" role="group" aria-label="Light or dark">' +
+    button("light", "fa-sun-o", "Light") +
+    button("dark", "fa-moon-o", "Dark") +
+    button("auto", "fa-adjust", "Follow the device") +
+    button("", "fa-undo", "The site's own style") +
+    '</li><li><hr class="dropdown-divider"></li>'
+  );
+}
+$(document).on("click", ".style-choice button", function (event) {
+  event.stopPropagation();
+  chooseStyle($(this).attr("data-style") || null);
+});
+// Links to other tabs in the site's own pages (Settings > Tab Editor > Pages): [About us](#About-us)
+$(document).on("click", '.site-page a[href^="#"]', function (event) {
+  event.preventDefault();
+  let name = $(this).attr("href").slice(1);
+  try {
+    name = decodeURIComponent(name);
+  } catch (e) {}
+  const plain = (value) => String(value).toLowerCase().replace(/[\s-]+/g, "-");
+  const tab = (activeInfo.tabs || []).find(
+    (item) => plain($("<textarea>").html(item.name).text()) === plain(name)
+  );
+  if (tab) {
+    tabActions({ which: 1 }, tab.id);
+  }
+});
+// Visitor statistics (Settings > System Settings > Visitors). Only when the admin turned them on and this visitor is
+// counted; the server decides that (visitorStatsActive()) and only gets the event, never anything about the person
+function visitorReferrer() {
+  try {
+    return document.referrer ? new URL(document.referrer).origin : "";
+  } catch (e) {
+    return "";
+  }
+}
+function visitorHit(event, details) {
+  if (!activeInfo.settings.misc.visitorStats) {
+    return;
+  }
+  fetch("api/v2/visitors/hit", {
+    method: "POST",
+    credentials: "same-origin",
+    keepalive: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(Object.assign({ event: event }, details)),
+  }).catch(function () {});
+}
 function changeStyle(style) {
+  if (style === "auto" || document.getElementById("style-light")) {
+    if (style !== "auto" || !document.getElementById("style-light")) {
+      applyStyle(style);
+    }
+    return;
+  }
   // The server already sends the right stylesheet; swapping in the same file again drops it while it downloads
   // again, which makes the whole page jump (layout shift)
   const current = ($("#style").attr("href") || "").split("?")[0];
@@ -6574,6 +6706,8 @@ function launch() {
               accountManager(json);
               getPingList(json);
               checkLocalForwardStatus(json.data);
+              // the name of the site a visitor came from, not the page there
+              visitorHit("visit", { referrer: visitorReferrer() });
             }
             loadCustomJava(json.data.appearance);
             if (getCookie("lockout")) {

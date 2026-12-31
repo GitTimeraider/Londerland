@@ -185,6 +185,8 @@ js/helpers.min.js
 js/i18n.min.js
 js/palette.min.js
 js/eastereggs.min.js
+js/pages.min.js
+js/visitors.min.js
 js/londerland.min.js
 dev-data/
 server.log

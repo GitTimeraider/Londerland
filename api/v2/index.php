@@ -73,6 +73,8 @@ $GLOBALS['publicRoutes'] = array(
 	array('GET', '#^/(seo/)?(robots\.txt|sitemap\.xml)$#'),
 	array('GET', '#^/(seo/|\.well-known/)?security\.txt$#'),
 	array('GET', '#^/plugins/aichat/shared/[^/]+$#'),
+	// visitor statistics: counts a visit when the admin turned them on, and never answers anything
+	array('POST', '#^/visitors/hit$#'),
 );
 
 function apiGatePath($request)

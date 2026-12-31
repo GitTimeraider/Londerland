@@ -9,7 +9,7 @@ trait AuditFunctions
 {
 	// Raise when the table changes; stored as auditLogDbVersion once the table exists
 	private static $auditDbVersion = '1';
-	private static $auditCategories = ['auth', 'settings', 'tab', 'category', 'user', 'group', 'plugin', 'backup', 'image', 'audit', 'other'];
+	private static $auditCategories = ['auth', 'settings', 'tab', 'category', 'user', 'group', 'plugin', 'backup', 'image', 'page', 'audit', 'visitors', 'other'];
 
 	private function auditTableReady()
 	{

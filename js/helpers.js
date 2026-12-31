@@ -344,6 +344,9 @@ const londerlandLibraries = {
 	palette: { js: ['js/palette.min.js'], css: [] },
 	// the easter eggs (custom.js listens for them), fetched the first time one is found
 	eastereggs: { js: ['js/eastereggs.min.js'], css: [] },
+	// settings pages: the page editor and the visitor statistics
+	pages: { js: ['js/pages.min.js'], css: [] },
+	visitors: { js: ['js/visitors.min.js'], css: [] },
 	sweetalert2: { js: ['assets/vendor/sweetalert2/sweetalert2.all.min.js'], css: [] },
 	alertify: { js: ['assets/vendor/alertifyjs/alertify.min.js'], css: ['assets/vendor/alertifyjs/css/alertify.min.css', 'assets/vendor/alertifyjs/css/themes/default.min.css'] },
 	tomselect: { js: ['assets/vendor/tom-select/tom-select.complete.min.js'], css: ['assets/vendor/tom-select/tom-select.bootstrap5.min.css'] },
