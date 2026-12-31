@@ -51,7 +51,6 @@ function get_page_settings_settings_audit($Londerland)
 				<option value="auth" lang="en">Sign-ins</option>
 				<option value="settings" lang="en">Settings</option>
 				<option value="tab" lang="en">Tabs</option>
-				<option value="page" lang="en">Pages</option>
 				<option value="category" lang="en">Categories</option>
 				<option value="user" lang="en">Users</option>
 				<option value="group" lang="en">Groups</option>

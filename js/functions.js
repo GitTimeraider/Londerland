@@ -645,7 +645,6 @@ function switchTab(id) {
   }
   if (type !== 2 && type !== "plugin") {
     setHash(tabInfo.name);
-    visitorHit("tab", { tab: tabInfo.id });
   }
   switch (type) {
     case 0:
@@ -1836,6 +1835,17 @@ function buildFormGroup(array) {
         `">
 			`;
       $.each(v, function (i, v) {
+        if (v.type == "heading") {
+          // a title for the settings after it: ends the open row and starts counting again
+          group +=
+            (count % 2 !== 0 ? "</div><!--end-->" : "") +
+            '<h3 class="form-section-title" lang="en">' +
+            v.label +
+            "</h3>";
+          total -= count + 1;
+          count = 0;
+          return;
+        }
         var override = "6";
         if (typeof v.override !== "undefined") {
           override = v.override;
@@ -3911,9 +3921,6 @@ var auditLogLabels = {
   "tab.update": "Changed tab",
   "tab.delete": "Deleted tab",
   "tab.reorder": "Sorted tabs",
-  "page.create": "Added page",
-  "page.update": "Changed page",
-  "page.delete": "Deleted page",
   "category.create": "Added category",
   "category.update": "Changed category",
   "category.delete": "Deleted category",
@@ -3940,7 +3947,6 @@ var auditLogLabels = {
   "backup.create": "Created backup",
   "backup.delete": "Deleted backup",
   "audit.clear": "Cleared the audit log",
-  "visitors.clear": "Cleared the visitor statistics",
 };
 function auditLogEscape(value) {
   return $("<div>")
@@ -5297,42 +5303,6 @@ $(document).on("click", ".style-choice button", function (event) {
   event.stopPropagation();
   chooseStyle($(this).attr("data-style") || null);
 });
-// Links to other tabs in the site's own pages (Settings > Tab Editor > Pages): [About us](#About-us)
-$(document).on("click", '.site-page a[href^="#"]', function (event) {
-  event.preventDefault();
-  let name = $(this).attr("href").slice(1);
-  try {
-    name = decodeURIComponent(name);
-  } catch (e) {}
-  const plain = (value) => String(value).toLowerCase().replace(/[\s-]+/g, "-");
-  const tab = (activeInfo.tabs || []).find(
-    (item) => plain($("<textarea>").html(item.name).text()) === plain(name)
-  );
-  if (tab) {
-    tabActions({ which: 1 }, tab.id);
-  }
-});
-// Visitor statistics (Settings > System Settings > Visitors). Only when the admin turned them on and this visitor is
-// counted; the server decides that (visitorStatsActive()) and only gets the event, never anything about the person
-function visitorReferrer() {
-  try {
-    return document.referrer ? new URL(document.referrer).origin : "";
-  } catch (e) {
-    return "";
-  }
-}
-function visitorHit(event, details) {
-  if (!activeInfo.settings.misc.visitorStats) {
-    return;
-  }
-  fetch("api/v2/visitors/hit", {
-    method: "POST",
-    credentials: "same-origin",
-    keepalive: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(Object.assign({ event: event }, details)),
-  }).catch(function () {});
-}
 function changeStyle(style) {
   if (style === "auto" || document.getElementById("style-light")) {
     if (style !== "auto" || !document.getElementById("style-light")) {
@@ -6706,8 +6676,6 @@ function launch() {
               accountManager(json);
               getPingList(json);
               checkLocalForwardStatus(json.data);
-              // the name of the site a visitor came from, not the page there
-              visitorHit("visit", { referrer: visitorReferrer() });
             }
             loadCustomJava(json.data.appearance);
             if (getCookie("lockout")) {

@@ -173,12 +173,6 @@ return [
 	'auditLogEnabled' => true,
 	'auditLogDays' => '365',
 	'auditLogDbVersion' => '',
-	// Visitor statistics (Settings > System Settings > Visitors): counts per day, no addresses or cookies
-	'visitorStatsEnabled' => false,
-	'visitorStatsMembers' => true,
-	'visitorStatsAdmins' => false,
-	'visitorStatsDays' => '365',
-	'visitorStatsDbVersion' => '',
 	'autoBackupCronEnabled' => false,
 	'autoBackupCronSchedule' => '@weekly',
 	'keepBackupsCountCron' => '20',

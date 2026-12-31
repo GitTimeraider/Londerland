@@ -51,9 +51,7 @@ All screenshots use the default dark style. Click a picture to see it full size.
   with optional two-factor authentication, and reverse proxy authentication (Nginx `auth_request`, Traefik/Caddy forward auth)
   using `api/v2/auth`.
 - **Login only from your own networks** if you want ([details below](#login-only-from-your-own-networks)).
-- **Your own pages**, written in Markdown inside Londerland, with a preview ([details below](#pages)).
 - **Light, dark or the device's setting**, chosen by the site and by each visitor ([details below](#light-and-dark)).
-- **Visitor statistics** without cookies or stored addresses, kept on your own server ([details below](#visitor-statistics)).
 - **Look and feel**: themes, colours, title, description, logo, favicon, login page and splash screen, custom CSS and JavaScript.
 - **Website**: an announcement bar, and search engine and link preview settings with robots.txt, sitemap.xml and security.txt
   ([details below](#website-announcement-and-seo)).
@@ -73,8 +71,7 @@ All screenshots use the default dark style. Click a picture to see it full size.
    Do not expose the container's port to the internet without HTTPS: with the proxy on the same machine, publish it as
    `127.0.0.1:80:80`, so nobody can go around the proxy.
 3. In Londerland, open **Settings > Customize** and set the title, description, logo, favicon, theme and login page.
-4. Write the pages visitors should see under **Settings > Tab Editor > Pages** ([details below](#pages)), or add existing
-   web pages as tabs under **Settings > Tab Editor > Tabs**, and set their group to **Guest**.
+4. Add the pages visitors should see as tabs under **Settings > Tab Editor** and set their group to **Guest**.
    Mark one of them as the default tab: that is the page visitors land on. Everything else stays for members only.
 5. Under **Settings > Customize > Website > SEO & Sharing**, fill in the public address of the site so link previews,
    the canonical link and the sitemap use it ([details below](#website-announcement-and-seo)).
@@ -390,21 +387,6 @@ In Londerland, open **Settings > Customize > Website**. It has two parts; click 
 - **Own robots.txt**: leave empty for a generated one, served at `/robots.txt`.
 - **Own security.txt** ([RFC 9116](https://www.rfc-editor.org/rfc/rfc9116)): how security researchers can reach you, served at `/.well-known/security.txt` (and `/security.txt`). It needs at least a `Contact:` and an `Expires:` line; [securitytxt.org](https://securitytxt.org/) can make one. Leave empty to serve none.
 
-## Pages
-
-In Londerland, open **Settings > Tab Editor > Pages** and click **New page**. Give it a title, choose who sees it (that
-group and all higher groups; **Guest** = everyone) and write the text. The preview next to it shows what visitors get.
-**Save** also adds the tab that shows the page; reload Londerland (F5) to see it in the menu.
-
-- The text is [Markdown](https://commonmark.org/help/), with tables. The buttons above the text put in headings, links, pictures, lists and more.
-- **Pictures**: upload them under **Settings > Image Manager** and use `![description](data/userTabs/name.png)`.
-- **Links to another tab**: `[About us](#About-us)`, the name of the tab with dashes for spaces.
-- Icon, place in the menu, group and on/off are set on the page's tab, under **Settings > Tab Editor > Tabs**. A page whose tab
-  is off, or belongs to a higher group, cannot be read by others, also not through its address.
-- HTML in a page is shown as text and never run, and links can only go to web, e-mail and phone addresses or parts of your
-  own site, so a text copied from elsewhere cannot bring a script along.
-- Deleting a page also deletes its tab.
-
 ## Light and dark
 
 In Londerland, open **Settings > Customize > Appearance > Colors & Themes**:
@@ -416,19 +398,6 @@ In Londerland, open **Settings > Customize > Appearance > Colors & Themes**:
 
 The choice is kept in a cookie in that browser (`londerland_style`, holding only `light`, `dark` or `auto`), and only after
 someone chooses. Your own colours (nav bar, side bar, buttons) are used in both styles.
-
-## Visitor statistics
-
-In Londerland, open **Settings > System Settings > Visitors**, switch on **Keep visitor statistics** and click **Save**.
-The page shows visits and visitors per day, the most opened tabs, the sites visitors came from, devices and browsers.
-
-- Only counts per day are kept, on your own server. No cookies are set and no addresses are stored. To count someone once a
-  day, their address and browser become a code with a random key; the key and the codes are deleted the next day.
-- Someone who comes back another day is counted again, so "visitors" over a month is the total of the days.
-- Of the site a visitor came from only its name is kept (`google.com`), not the page.
-- Browsers that send *Do Not Track* or *Global Privacy Control*, and known bots, are not counted. Admins are not counted unless you switch that on.
-- **Behind a reverse proxy**, set `LONDERLAND_TRUSTED_PROXIES` ([see Settings](#settings)): otherwise all visitors seem to come from the
-  proxy's address, and people with the same browser count as one visitor. One address can add at most 500 visitors a day.
 
 ## Command palette
 
@@ -478,23 +447,29 @@ OpenAI, Anthropic's OpenAI-compatible endpoint, Ollama, LM Studio, LiteLLM, Open
 
 1. In Londerland, open **Settings > Plugins > Inactive** and enable **AI Chat**.
 2. Open **Settings > Plugins > Active**, click the settings icon of **AI Chat** and fill in:
-   - **Groups:** switch AI Chat on or off per group (guests never get it), and optionally limit the models a group may use
-     (comma separated, `*` works as a wildcard; empty = every allowed model).
-   - **Connection:** the API Base URL up to and including `/v1` (for example `https://api.openai.com/v1`, `https://api.anthropic.com/v1/` or `http://ollama:11434/v1`) and the API key (leave it empty for servers without one).
-   - **Models:** the default model, and optionally which models users may pick (`*` works as a wildcard) or extra model IDs the server does not list.
-   - **Chat:** a system prompt, temperature, answer length, how many earlier messages are sent along (and whether the dropped ones are summarized), and whether chats get a name automatically.
-     **Delete Chats After** removes chats nobody wrote in for that many days (0 = never). Users can mark a chat as **Keep** to save it permanently.
-     The check runs every hour through `cron.php` (the Docker image runs it by itself) and whenever a user opens the chat list.
-   - **Web Search (optional):** a provider (SearXNG, Brave, Tavily or DuckDuckGo) with its address or API key. SearXNG needs `json` in `search: formats` in its `settings.yml`. Optionally let tool-calling models search and read pages by themselves; **Tool Steps per Answer** (default 6) is how often they may do that before they have to answer. **Reader for JavaScript Pages** lets the chat read pages that only fill in with JavaScript ([details below](#pages-that-need-javascript)).
-   - **Images (optional):** turn on image generation through an OpenAI-compatible `/images/generations` endpoint (for example `https://api.openai.com/v1` with `gpt-image-1`). Leave URL and key empty to use the chat server. Claude cannot create images, so use a different server here when chatting with Claude. Optionally let tool-calling models create images by themselves.
-   - **Uploads:** whether users may add images and files, the size limit, and how large and how many earlier images are sent along.
-   - **Sharing (optional, off by default):** **Allow public links** lets users make a read-only link to one of their chats,
-     and **Groups that may share** limits who may (empty = every group with AI Chat). **Shared chats** lists every link
-     with its views, and **Stop** turns one off.
-   - **Tools (MCP) (optional):** let the AI use tools of your own servers ([details below](#tools-mcp)).
-   - **Voice (optional):** dictating questions and reading answers aloud ([details below](#voice)).
-   - **Chat Button:** a short name under "AI" on the chat button and its colour.
-   - **Usage Limits (optional, [OmniRoute](https://github.com/diegosouzapw/OmniRoute) only):** show the used percentage of each OmniRoute connection (for example the 5 hour and weekly limits of Claude Code) to admins or to everyone. In the OmniRoute dashboard, under **API Manager**, open the API key Londerland uses and turn on **Own Cost and Token Usage** and **Shared Account Quota** (under Self-Service Visibility). A key with the `manage` scope also works and shows the connection names. Fill in the OmniRoute address only if the API Base URL is not OmniRoute (for example `http://omniroute:20128`), and `claude` under Providers to Show to list only Claude connections (add `codex` for ChatGPT/Codex subscriptions). The chat shows the limits of the provider behind the selected model first; OpenAI API keys are paid per use and have no such limits.
+   - Tab **Connection**
+     - **Connection:** the API Base URL up to and including `/v1` (for example `https://api.openai.com/v1`, `https://api.anthropic.com/v1/` or `http://ollama:11434/v1`) and the API key (leave it empty for servers without one).
+     - **Models:** the default model, and optionally which models users may pick (`*` works as a wildcard) or extra model IDs the server does not list.
+     - **Usage Limits (optional, [OmniRoute](https://github.com/diegosouzapw/OmniRoute) only):** show the used percentage of each OmniRoute connection (for example the 5 hour and weekly limits of Claude Code) to admins or to everyone. In the OmniRoute dashboard, under **API Manager**, open the API key Londerland uses and turn on **Own Cost and Token Usage** and **Shared Account Quota** (under Self-Service Visibility). A key with the `manage` scope also works and shows the connection names. Fill in the OmniRoute address only if the API Base URL is not OmniRoute (for example `http://omniroute:20128`), and `claude` under Providers to Show to list only Claude connections (add `codex` for ChatGPT/Codex subscriptions). The chat shows the limits of the provider behind the selected model first; OpenAI API keys are paid per use and have no such limits.
+   - Tab **Chat**
+     - **Chat:** a system prompt, temperature, answer length, how many earlier messages are sent along (and whether the dropped ones are summarized), and whether chats get a name automatically.
+       **Delete Chats After** removes chats nobody wrote in for that many days (0 = never). Users can mark a chat as **Keep** to save it permanently.
+       The check runs every hour through `cron.php` (the Docker image runs it by itself) and whenever a user opens the chat list.
+     - **Uploads:** whether users may add images and files, the size limit, and how large and how many earlier images are sent along.
+     - **Chat Button:** a short name under "AI" on the chat button and its colour.
+   - Tab **Access**
+     - **Groups:** switch AI Chat on or off per group (guests never get it), and optionally limit the models a group may use
+       (comma separated, `*` works as a wildcard; empty = every allowed model).
+     - **Sharing (optional, off by default):** **Allow public links** lets users make a read-only link to one of their chats,
+       and **Groups that may share** limits who may (empty = every group with AI Chat). **Shared chats** lists every link
+       with its views, and **Stop** turns one off.
+   - Tab **Privacy** ([details below](#privacy-mode))
+   - Tab **Web & Tools**
+     - **Web Search (optional):** a provider (SearXNG, Brave, Tavily or DuckDuckGo) with its address or API key. SearXNG needs `json` in `search: formats` in its `settings.yml`. Optionally let tool-calling models search and read pages by themselves; **Tool Steps per Answer** (default 6) is how often they may do that before they have to answer. **Reader for JavaScript Pages** lets the chat read pages that only fill in with JavaScript ([details below](#pages-that-need-javascript)).
+     - **Tools (MCP) (optional):** let the AI use tools of your own servers ([details below](#tools-mcp)).
+   - Tab **Voice & Images**
+     - **Voice (optional):** dictating questions and reading answers aloud ([details below](#voice)).
+     - **Images (optional):** turn on image generation through an OpenAI-compatible `/images/generations` endpoint (for example `https://api.openai.com/v1` with `gpt-image-1`). Leave URL and key empty to use the chat server. Claude cannot create images, so use a different server here when chatting with Claude. Optionally let tool-calling models create images by themselves.
 3. Click **Save**, then **Test (save first)** to check the connection and see the available models. **Test Search** checks the search provider and **Test Page Reader** the reader for JavaScript pages.
 
 ### Pages that need JavaScript
@@ -538,7 +513,7 @@ asks for JavaScript or gives an error, so ordinary pages stay just as fast.
 
    The last line adds the running Londerland container to that network. Also add `--network londerland \` to your
    Londerland `docker run` command (see [`docker-run.sh`](docker-run.sh)), so the container is on it again after an update.
-2. In Londerland, open **Settings > Plugins > Active**, click the settings icon of **AI Chat** and open **Web Search**:
+2. In Londerland, open **Settings > Plugins > Active**, click the settings icon of **AI Chat** and open **Web & Tools**:
    set **Reader for JavaScript Pages** to **Browserless**, **Reader URL** to `http://browserless:3000` and
    **Reader Token / API Key** to the token from step 1.
 3. Click **Save**, then **Test Page Reader**. It reads a test page that is built with JavaScript and says how much text it found.
@@ -591,7 +566,7 @@ must support tool calling, and the server must offer MCP over HTTP ("Streamable 
 programs, so servers that only work as a local command (stdio) need a bridge that makes them available over HTTP.
 
 **Setting it up (as admin):** in Londerland, open **Settings > Plugins > Active**, click the settings icon of **AI Chat**, open
-**Tools (MCP)** and click **Manage tool servers**, then **Add a tool server**:
+**Web & Tools** and, under Tools (MCP), click **Manage tool servers**, then **Add a tool server**:
 
 1. Fill in a name, the address (often ending in `/mcp`) and, if the server needs one, the token. Click **Save server**.
 2. Click **Load tools**. Every tool starts as **Off**. Choose per tool **Ask first** or **Without asking**, and click **Save server** again.
@@ -611,7 +586,7 @@ programs, so servers that only work as a local command (stdio) need a bridge tha
 
 ### Voice
 
-In the AI Chat settings, under **Voice**:
+In the AI Chat settings, in the tab **Voice & Images**:
 
 - **Dictate Questions** (off by default) adds a microphone to the message box. What you say is put in the box, so you can correct it before sending.
   **By the browser** needs no setup, but browsers may send the sound to their maker, and Firefox cannot do it.
