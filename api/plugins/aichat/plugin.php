@@ -19,6 +19,8 @@ $GLOBALS['plugins']['AI Chat'] = array( // Plugin Name
 
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'imagemeta.php';
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'privacy.php';
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'mcp.php';
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'voice.php';
 
 /**
  * Chat with any OpenAI-compatible (/v1/chat/completions) server for logged in users.
@@ -26,6 +28,9 @@ require_once __DIR__ . DIRECTORY_SEPARATOR . 'privacy.php';
  */
 class AiChat extends Londerland
 {
+	use AiChatMcp;
+	use AiChatVoice;
+
 	// Text-like files are sent to the model as text, images as image parts, PDFs as extracted text
 	private const TEXT_EXTENSIONS = ['txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'xml', 'yaml', 'yml', 'ini', 'conf', 'cfg', 'toml', 'log', 'html', 'htm', 'css', 'js', 'mjs', 'ts', 'tsx', 'jsx', 'php', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'c', 'h', 'cpp', 'hpp', 'cs', 'swift', 'sh', 'bash', 'zsh', 'ps1', 'bat', 'sql', 'env', 'dockerfile', 'vue', 'svelte', 'lua', 'pl', 'r', 'scala', 'dart', 'tex'];
 	private const IMAGE_TYPES = ['image/png' => 'png', 'image/jpeg' => 'jpg', 'image/gif' => 'gif', 'image/webp' => 'webp'];
@@ -203,6 +208,7 @@ class AiChat extends Londerland
 				`system_prompt`	TEXT,
 				`send_on_enter`	INTEGER DEFAULT 1,
 				`web_tools`	INTEGER DEFAULT 1,
+				`mcp_tools`	INTEGER DEFAULT 1,
 				`privacy`	TEXT,
 				`privacy_always`	TEXT,
 				`privacy_never`	TEXT
@@ -218,6 +224,18 @@ class AiChat extends Londerland
 				`created`	DATETIME,
 				`expires`	DATETIME,
 				`views`	INTEGER DEFAULT 0
+			);',
+			// Tool servers (mcp.php): the token is encrypted; tools is JSON with each tool and whether it is on
+			'AICHAT-mcp' => 'CREATE TABLE `AICHAT-mcp` (
+				`id`	INTEGER PRIMARY KEY AUTOINCREMENT UNIQUE,
+				`name`	TEXT,
+				`url`	TEXT,
+				`header`	TEXT,
+				`token`	TEXT,
+				`enabled`	INTEGER DEFAULT 1,
+				`groups`	TEXT,
+				`real_values`	INTEGER DEFAULT 0,
+				`tools`	LONGTEXT
 			);'
 		];
 		foreach ($tables as $name => $create) {
@@ -238,6 +256,9 @@ class AiChat extends Londerland
 		}
 		if (!$this->_aiChatColumnExists('AICHAT-prefs', 'web_tools')) {
 			$this->processQueries([['function' => 'query', 'query' => 'ALTER TABLE `AICHAT-prefs` ADD `web_tools` INTEGER DEFAULT 1']]);
+		}
+		if (!$this->_aiChatColumnExists('AICHAT-prefs', 'mcp_tools')) {
+			$this->processQueries([['function' => 'query', 'query' => 'ALTER TABLE `AICHAT-prefs` ADD `mcp_tools` INTEGER DEFAULT 1']]);
 		}
 		// Keeping chats and folders came later too
 		if (!$this->_aiChatColumnExists('AICHAT-chats', 'keep')) {
@@ -319,7 +340,7 @@ class AiChat extends Londerland
 				'placeholder' => 'Empty = all allowed models'
 			);
 		}
-		return array(
+		$sections = array(
 			'custom' => '
 				<div class="row">
 					<div class="col-xl-12">
@@ -615,6 +636,83 @@ class AiChat extends Londerland
 					'text' => 'Test (save first)'
 				),
 			),
+			'Tools (MCP)' => array(
+				array(
+					'type' => 'html',
+					'override' => 12,
+					'label' => 'Tool servers',
+					'html' => '<p lang="en">Lets models with tool calling use tools of MCP servers (Model Context Protocol, over HTTP), for example for your notes, calendar or smart home. New tools are off. "Ask first" shows each call to the user, who has to allow it; use "Without asking" only for tools that change nothing and share nothing private: a web page or document the AI reads can try to talk it into using a tool.</p><p lang="en">These changes are saved right away, not with the Save button of this window.</p><div class="aichat-mcp-admin"></div><button type="button" class="btn btn-info btn-sm aichatMcpLoad"><i class="fa fa-plug m-r-5"></i><span lang="en">Manage tool servers</span></button>'
+				),
+			),
+			'Voice' => array(
+				array(
+					'type' => 'select',
+					'name' => 'AICHAT-voiceInput-include',
+					'label' => 'Dictate Questions',
+					'value' => $this->config['AICHAT-voiceInput-include'],
+					'options' => [
+						['name' => 'Off', 'value' => 'off'],
+						['name' => 'By the browser', 'value' => 'browser'],
+						['name' => 'By the voice server below', 'value' => 'server'],
+					],
+					'help' => 'Adds a microphone button. By the browser needs no setup, but Chrome, Edge and Safari may send the sound to Google, Microsoft or Apple, and Firefox cannot do it. Needs https.'
+				),
+				array(
+					'type' => 'select',
+					'name' => 'AICHAT-voiceOutput-include',
+					'label' => 'Read Answers Aloud',
+					'value' => $this->config['AICHAT-voiceOutput-include'],
+					'options' => [
+						['name' => 'Off', 'value' => 'off'],
+						['name' => 'With the voices of the device', 'value' => 'browser'],
+						['name' => 'By the voice server below', 'value' => 'server'],
+					],
+					'help' => 'Adds a speaker button under answers. The voices of the device work offline: only voices that are installed on it are used, so the text goes nowhere.'
+				),
+				array(
+					'type' => 'input',
+					'name' => 'AICHAT-voiceBaseUrl',
+					'label' => 'Voice API Base URL',
+					'value' => $this->config['AICHAT-voiceBaseUrl'],
+					'placeholder' => 'Empty = same as the chat server',
+					'help' => 'An OpenAI-compatible server with /audio/transcriptions and /audio/speech, for example https://api.openai.com/v1 or Speaches on your own server (http://speaches:8000/v1).'
+				),
+				array(
+					'type' => 'password-alt',
+					'name' => 'AICHAT-voiceApiKey',
+					'label' => 'Voice API Key',
+					'value' => $this->config['AICHAT-voiceApiKey'],
+					'help' => 'Empty = the key of the chat server, if the address above is empty too. Another server never gets that key.'
+				),
+				array(
+					'type' => 'input',
+					'name' => 'AICHAT-voiceInputModel',
+					'label' => 'Dictation Model',
+					'value' => $this->config['AICHAT-voiceInputModel'],
+					'placeholder' => 'whisper-1'
+				),
+				array(
+					'type' => 'input',
+					'name' => 'AICHAT-voiceOutputModel',
+					'label' => 'Reading Model',
+					'value' => $this->config['AICHAT-voiceOutputModel'],
+					'placeholder' => 'tts-1'
+				),
+				array(
+					'type' => 'input',
+					'name' => 'AICHAT-voiceName',
+					'label' => 'Voice',
+					'value' => $this->config['AICHAT-voiceName'],
+					'placeholder' => 'alloy'
+				),
+				array(
+					'type' => 'switch',
+					'name' => 'AICHAT-voicePrivate-include',
+					'label' => 'Use the Voice Server in Privacy Mode',
+					'help' => 'Nothing can be hidden in sound, so in chats with privacy mode on the voice server is not used. Only turn this on for a server of your own.',
+					'value' => $this->config['AICHAT-voicePrivate-include']
+				),
+			),
 			'Images' => array(
 				array(
 					'type' => 'switch',
@@ -788,6 +886,30 @@ class AiChat extends Londerland
 				),
 			)
 		);
+
+		// Few tabs with titled sections in them. A new section goes into one of these tabs; one that is forgotten here
+		// still shows, as a tab of its own
+		$tabs = array(
+			'Connection' => array('Connection', 'Models', 'Usage Limits'),
+			'Chat' => array('Chat', 'Uploads', 'Chat Button'),
+			'Access' => array('Groups', 'Sharing'),
+			'Privacy' => array('Privacy'),
+			'Web & Tools' => array('Web Search', 'Tools (MCP)'),
+			'Voice & Images' => array('Voice', 'Images'),
+		);
+		$settings = array('custom' => $sections['custom']);
+		unset($sections['custom']);
+		foreach ($tabs as $tab => $names) {
+			$settings[$tab] = array();
+			foreach ($names as $name) {
+				if (count($names) > 1) {
+					$settings[$tab][] = array('type' => 'heading', 'label' => $name);
+				}
+				$settings[$tab] = array_merge($settings[$tab], $sections[$name]);
+				unset($sections[$name]);
+			}
+		}
+		return $settings + $sections;
 	}
 
 	/* ===================== public links ===================== */
@@ -1402,6 +1524,8 @@ class AiChat extends Londerland
 			'send_on_enter' => isset($prefs['send_on_enter']) ? (bool)$prefs['send_on_enter'] : true,
 			// The web button in the chat box: may the model search and read pages by itself
 			'web_tools' => isset($prefs['web_tools']) ? (bool)$prefs['web_tools'] : true,
+			// The Tools button: may the model use the tool servers the admin added (mcp.php)
+			'mcp_tools' => isset($prefs['mcp_tools']) ? (bool)$prefs['mcp_tools'] : true,
 			// privacy mode for new chats: on, off, or null for the admin's default
 			'privacy' => in_array($prefs['privacy'] ?? null, ['on', 'off'], true) ? $prefs['privacy'] : null,
 			'privacy_always' => $prefs['privacy_always'] ?? '',
@@ -1424,6 +1548,9 @@ class AiChat extends Londerland
 		if (array_key_exists('web_tools', $data)) {
 			$prefs['web_tools'] = filter_var($data['web_tools'], FILTER_VALIDATE_BOOLEAN);
 		}
+		if (array_key_exists('mcp_tools', $data)) {
+			$prefs['mcp_tools'] = filter_var($data['mcp_tools'], FILTER_VALIDATE_BOOLEAN);
+		}
 		if (array_key_exists('privacy', $data)) {
 			$prefs['privacy'] = in_array($data['privacy'], ['on', 'off'], true) ? $data['privacy'] : null;
 		}
@@ -1440,6 +1567,7 @@ class AiChat extends Londerland
 			'system_prompt' => $prefs['system_prompt'],
 			'send_on_enter' => $prefs['send_on_enter'] ? 1 : 0,
 			'web_tools' => $prefs['web_tools'] ? 1 : 0,
+			'mcp_tools' => $prefs['mcp_tools'] ? 1 : 0,
 		];
 		$this->processQueries([
 			['function' => 'query', 'query' => ['DELETE FROM `AICHAT-prefs` WHERE `user_id` = ?', $this->_aiChatUserId()]],
@@ -1583,6 +1711,8 @@ class AiChat extends Londerland
 			'sources' => $live['sources'],
 			'notices' => $live['notices'],
 			'images' => $live['images'],
+			'tools' => $live['tools'] ?? [],
+			'approval' => $live['approval'] ?? null,
 		] : null;
 		return $formatted;
 	}
@@ -1606,6 +1736,77 @@ class AiChat extends Londerland
 		$chat = $this->_aiChatGetChat($this->db->getInsertId());
 		$this->setAPIResponse('success', 'Chat created', 200, $chat);
 		return $chat;
+	}
+
+	/**
+	 * A new chat with the messages up to and including $messageId; the original stays as it is. Both use the same files.
+	 */
+	public function _aiChatBranch($chatId, $messageId)
+	{
+		$chat = $this->_aiChatFindChat($chatId);
+		if (!$chat) {
+			return false;
+		}
+		$copy = [];
+		$found = false;
+		foreach ($this->_aiChatMessages($chatId) as $message) {
+			// failed answers are left behind
+			if (in_array($message['role'], ['user', 'assistant'], true)) {
+				$copy[] = $message;
+			}
+			if ((int)$message['id'] === (int)$messageId) {
+				$found = true;
+				break;
+			}
+		}
+		if (!$found || !$copy) {
+			$this->setAPIResponse('error', 'Message not found', 404);
+			return false;
+		}
+		$now = $this->_aiChatNow();
+		$this->processQueries([[
+			'function' => 'query',
+			'query' => ['INSERT INTO [AICHAT-chats]', [
+				'user_id' => $this->_aiChatUserId(),
+				'title' => mb_substr((string)$chat['title'], 0, 190) . ' (branch)',
+				'model' => $chat['model'],
+				'pinned' => 0,
+				'keep' => (int)$chat['keep'],
+				'folder_id' => $chat['folder_id'] ?: null,
+				// the setting of the original, also when that chat is from before privacy mode
+				'privacy' => $this->_aiChatPrivate($chat) ? 1 : 0,
+				'created' => $now,
+				'updated' => $now,
+			]]
+		]]);
+		$branchId = (int)$this->db->getInsertId();
+		$summaryUntil = 0;
+		foreach ($copy as $message) {
+			$created = is_object($message['created']) ? $message['created']->format('Y-m-d H:i:s') : (string)$message['created'];
+			$this->processQueries([[
+				'function' => 'query',
+				'query' => ['INSERT INTO [AICHAT-messages]', [
+					'chat_id' => $branchId,
+					'role' => $message['role'],
+					'content' => $message['content'],
+					'reasoning' => $message['reasoning'],
+					'attachments' => $message['attachments'],
+					'meta' => $message['meta'],
+					'model' => $message['model'],
+					'created' => $created,
+				]]
+			]]);
+			if ((int)$message['id'] <= (int)($chat['summary_until'] ?? 0)) {
+				$summaryUntil = (int)$this->db->getInsertId();
+			}
+		}
+		if ($summaryUntil && (int)$messageId > (int)$chat['summary_until']) {
+			// the summary covers only messages the branch has too; branched before its end, it is made again when needed
+			$this->processQueries([['function' => 'query', 'query' => ['UPDATE [AICHAT-chats] SET', ['summary' => $chat['summary'], 'summary_until' => $summaryUntil], 'WHERE `id` = ?', $branchId]]]);
+		}
+		$branch = $this->_aiChatGetChat($branchId);
+		$this->setAPIResponse('success', 'New chat made from here', 200, $branch);
+		return $branch;
 	}
 
 	public function _aiChatUpdateChat($chatId, $data)
@@ -1699,10 +1900,30 @@ class AiChat extends Londerland
 			// a deleted chat's public link stops working with it
 			['function' => 'query', 'query' => ['DELETE FROM `AICHAT-shares` WHERE `chat_id` IN %in AND `user_id` = ?', $chatIds, $userId]],
 		]);
+		// a branch of a chat uses the same files: those stay until the last chat with them is gone
+		$used = $this->_aiChatUsedFiles($userId);
 		foreach (array_unique($fileIds) as $fileId) {
-			$this->_aiChatDeleteFile($fileId, $userId);
+			if (!isset($used[$fileId])) {
+				$this->_aiChatDeleteFile($fileId, $userId);
+			}
 		}
 		$this->_aiChatCleanupFiles(false, $userId);
+	}
+
+	/** IDs of the files in this user's chats, as keys */
+	private function _aiChatUsedFiles($userId)
+	{
+		$used = [];
+		$rows = $this->processQueries([[
+			'function' => 'fetchAll',
+			'query' => ['SELECT m.`attachments` FROM `AICHAT-messages` m INNER JOIN `AICHAT-chats` c ON c.`id` = m.`chat_id` WHERE c.`user_id` = ? AND m.`attachments` != ?', $userId, '[]']
+		]]) ?: [];
+		foreach ($rows as $row) {
+			foreach (json_decode($row['attachments'] ?: '[]', true) ?: [] as $attachment) {
+				$used[(int)$attachment['id']] = true;
+			}
+		}
+		return $used;
 	}
 
 	/**
@@ -1719,18 +1940,7 @@ class AiChat extends Londerland
 		if (!$files) {
 			return;
 		}
-		$used = [];
-		if (!$all) {
-			$rows = $this->processQueries([[
-				'function' => 'fetchAll',
-				'query' => ['SELECT m.`attachments` FROM `AICHAT-messages` m INNER JOIN `AICHAT-chats` c ON c.`id` = m.`chat_id` WHERE c.`user_id` = ? AND m.`attachments` != ?', $userId, '[]']
-			]]) ?: [];
-			foreach ($rows as $row) {
-				foreach (json_decode($row['attachments'] ?: '[]', true) ?: [] as $attachment) {
-					$used[(int)$attachment['id']] = true;
-				}
-			}
-		}
+		$used = $all ? [] : $this->_aiChatUsedFiles($userId);
 		$cutoff = gmdate('Y-m-d H:i:s', time() - 3600);
 		foreach ($files as $file) {
 			$created = is_object($file['created']) ? $file['created']->format('Y-m-d H:i:s') : (string)$file['created'];
@@ -2422,13 +2632,14 @@ class AiChat extends Londerland
 	private function _aiChatLiveStart($chatId)
 	{
 		@unlink($this->_aiChatLiveFile($chatId, 'stop'));
-		$this->live = ['chatId' => (int)$chatId, 'answer' => '', 'reasoning' => '', 'status' => '', 'sources' => [], 'notices' => [], 'images' => [], 'started' => time(), 'updated' => time()];
+		$this->live = ['chatId' => (int)$chatId, 'answer' => '', 'reasoning' => '', 'status' => '', 'sources' => [], 'notices' => [], 'images' => [], 'tools' => [], 'approval' => null, 'started' => time(), 'updated' => time()];
 		$this->_aiChatLiveWrite(true);
 		// Also when the request ends in an unexpected way, the chat must not keep showing "answering"
 		register_shutdown_function(function () use ($chatId) {
 			$this->live = null;
 			@unlink($this->_aiChatLiveFile($chatId));
 			@unlink($this->_aiChatLiveFile($chatId, 'stop'));
+			@unlink($this->_aiChatLiveFile($chatId, 'approve'));
 		});
 	}
 
@@ -2455,10 +2666,17 @@ class AiChat extends Londerland
 				$this->live['images'][] = $event['image'];
 				$this->live['status'] = '';
 				break;
+			case 'tools':
+				$this->live['tools'] = $event['tools'];
+				break;
+			case 'approval':
+				$this->live['approval'] = $event['approval'];
+				$this->live['status'] = '';
+				break;
 			default:
 				return;
 		}
-		$this->_aiChatLiveWrite(in_array($event['type'], ['status', 'sources', 'notice', 'image'], true));
+		$this->_aiChatLiveWrite(in_array($event['type'], ['status', 'sources', 'notice', 'image', 'tools', 'approval'], true));
 	}
 
 	private function _aiChatLiveWrite($now = false)
@@ -3323,7 +3541,7 @@ class AiChat extends Londerland
 				'parameters' => ['type' => 'object', 'properties' => ['prompt' => ['type' => 'string', 'description' => 'Detailed description of the image']], 'required' => ['prompt']],
 			]];
 		}
-		return $tools;
+		return array_merge($tools, $this->_aiChatMcpOffer());
 	}
 
 	/**
@@ -3766,6 +3984,13 @@ class AiChat extends Londerland
 			// the AI wrote, with its placeholders
 			$messages[] = ['role' => 'assistant', 'content' => $result['answer'] !== '' ? $result['answer'] : null, 'tool_calls' => $this->_aiChatMapArguments($calls, 'reveal')];
 			foreach ($calls as $call) {
+				if ($this->_aiChatMcpIs($call['function']['name'])) {
+					// stop pressed during an earlier call: this one is not started anymore
+					$this->liveStopChecked = 0;
+					$output = $this->_aiChatLiveStopRequested() ? 'The user stopped the answer.' : $this->_aiChatMcpRun($call['function']['name'], $call['function']['arguments']);
+					$messages[] = ['role' => 'tool', 'tool_call_id' => $call['id'], 'content' => $output];
+					continue;
+				}
 				$arguments = json_decode($call['function']['arguments'], true) ?: [];
 				$output = $this->_aiChatRunTool($call['function']['name'], $arguments, $sources, $searches, $images);
 				$messages[] = ['role' => 'tool', 'tool_call_id' => $call['id'], 'content' => $output];
@@ -3811,6 +4036,9 @@ class AiChat extends Londerland
 		if ($sources) {
 			$meta['sources'] = $sources;
 			$meta['searches'] = $searches;
+		}
+		if ($this->mcpCalls) {
+			$meta['tools'] = $this->mcpCalls;
 		}
 		$meta += $this->_aiChatPrivacyMeta($chatId, $answer);
 		$stored = $this->_aiChatInsertMessage($chatId, 'assistant', trim($answer), $images, $model, $reasoning !== '' ? $reasoning : null, $meta ?: null);

@@ -3044,3 +3044,30 @@ select.form-control:not([multiple]):not([size]) {
   justify-content: center;
   gap: 12px;
 }
+
+
+/* Light, dark or follow the device, in the user menu */
+.style-choice {
+  display: flex;
+  gap: 6px;
+  padding: 6px 16px;
+}
+.style-choice .btn {
+  flex: 1;
+}
+.style-choice .btn.active {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+/* A title inside a tab of a settings window (type heading in buildFormGroup()) */
+.form-section-title {
+  padding-bottom: 8px;
+  margin: 28px 0 18px;
+  font-size: 16px;
+  font-weight: 600;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}
+.tab-pane > .form-section-title:first-child {
+  margin-top: 0;
+}

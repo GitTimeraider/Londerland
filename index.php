@@ -48,10 +48,10 @@ header('Cache-Control: private, no-cache');
          colour pickers, uploads, tables and drag-and-drop sorting are fetched with their scripts by londerlandLoadLibrary() -->
     <link href="assets/vendor/magnific-popup/magnific-popup.css?v=<?php echo $Londerland->fileHash; ?>" rel="stylesheet" media="print" onload="this.media='all'">
     <link href="assets/vendor/overlayscrollbars/overlayscrollbars.min.css?v=<?php echo $Londerland->fileHash; ?>" rel="stylesheet">
-    <link id="style" href="css/<?php echo (($Londerland->config['style'] ?? '') === 'light') ? 'light' : 'dark'; ?>.min.css?v=<?php echo $Londerland->fileHash; ?>" rel="stylesheet">
+    <?php echo $Londerland->styleTags() . "\n"; ?>
     <link href="css/londerland.min.css?v=<?php echo $Londerland->fileHash; ?>" rel="stylesheet">
 	<?php echo $Londerland->pluginFiles('css'); ?>
-	<?php echo $Londerland->setTheme(); ?>
+	<?php echo $Londerland->themeTags(); ?>
     <!-- Fonts the top bar needs right away (text and its icons). Asked for after the stylesheets above, which the first paint
          waits for; the stylesheets would only ask for them once loaded. Font Awesome (side menu icons, 137 KiB) is not preloaded:
          Chrome held back the first paint while it was still loading (Lighthouse: first paint ~1.2 s later in most runs), and

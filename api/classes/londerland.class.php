@@ -18,6 +18,7 @@ class Londerland
 	use LoginNetworkFunctions;
 	use SSOFunctions;
 	use SiteFunctions;
+	use StyleFunctions;
 	use TokenFunctions;
 	use UpgradeFunctions;
 
@@ -25,7 +26,7 @@ class Londerland
 
 	// ===================================
 	// Londerland Version
-	public $version = '2.2.5';
+	public $version = '2.2.6';
 	// ===================================
 	// Quick php Version check
 	public $minimumPHP = '7.4';
@@ -2299,7 +2300,10 @@ class Londerland
 				$this->settingsOption('color', 'buttonColor', ['label' => 'Button Color']),
 				$this->settingsOption('color', 'buttonTextColor', ['label' => 'Button Text Color']),
 				$this->settingsOption('select', 'theme', ['label' => 'Theme', 'class' => 'themeChanger', 'options' => $this->getAllThemes()]),
-				$this->settingsOption('select', 'style', ['label' => 'Style', 'class' => 'styleChanger', 'options' => [['name' => 'Light', 'value' => 'light'], ['name' => 'Dark', 'value' => 'dark'], ['name' => 'Horizontal', 'value' => 'horizontal']]]),
+				$this->settingsOption('select', 'style', ['label' => 'Style', 'class' => 'styleChanger', 'options' => [['name' => 'Light', 'value' => 'light'], ['name' => 'Dark', 'value' => 'dark'], ['name' => 'Follow the device (light or dark)', 'value' => 'auto'], ['name' => 'Horizontal', 'value' => 'horizontal']], 'help' => 'If you picked light or dark for yourself in the user menu, you keep seeing that']),
+				$this->settingsOption('switch', 'styleUserChoice', ['label' => 'Visitors Can Choose Light or Dark', 'help' => 'Adds light, dark and follow the device to the user menu (top right) and the command palette. The choice is kept in that browser']),
+				$this->settingsOption('select', 'themeLight', ['label' => 'Theme for Light', 'options' => $this->themesForStyle('light'), 'help' => 'Used when light is chosen (or follows from the device) and the Theme above is a dark one']),
+				$this->settingsOption('select', 'themeDark', ['label' => 'Theme for Dark', 'options' => $this->themesForStyle('dark'), 'help' => 'Used when dark is chosen (or follows from the device) and the Theme above is a light one']),
 			],
 			'Notifications' => [
 				$this->settingsOption('select', 'notificationBackbone', ['label' => 'Type', 'class' => 'notifyChanger', 'options' => $this->notificationTypesOptions()]),
@@ -4578,6 +4582,7 @@ HTML;
 				'authDebug' => $this->config['authDebug'],
 				'minimalLoginScreen' => $this->config['minimalLoginScreen'],
 				'easterEggs' => (bool)$this->config['easterEggs'],
+				'style' => $this->styleSettings(),
 				'unsortedTabs' => $this->config['unsortedTabs'],
 				'groupDefaultTab' => (string)($this->config['defaultTabGroup-' . (int)($this->user['groupID'] ?? 999)] ?? ''),
 				'authType' => $this->config['authType'],
@@ -6291,7 +6296,10 @@ HTML;
 	{
 		if (is_array($query)) {
 			foreach ($query as $key => $value) {
-				$query[$key] = $this->cleanDatabaseQuery($value);
+				// Values with a column name (INSERT, UPDATE) are data, not SQL: a text with the word "datetime" stays as it is
+				if (is_int($key) || is_array($value)) {
+					$query[$key] = $this->cleanDatabaseQuery($value);
+				}
 			}
 			return $query;
 		} else {

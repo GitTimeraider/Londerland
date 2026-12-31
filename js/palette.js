@@ -106,6 +106,13 @@
 		return { key: 'cmd:' + key, kind: t('Action'), title: t(title), subtitle: '', icon: '<i class="' + icon + ' fa-fw"></i>', keywords: keywords || '', run: run, available: available };
 	}
 
+	function styleCommand(choice, title, icon) {
+		return command('style-' + (choice || 'site'), title, icon, function () { chooseStyle(choice); }, 'theme mode colours', function () {
+			const style = activeInfo.settings.misc.style || {};
+			return style.canChoose === true && (choice || null) !== (style.choice || null);
+		});
+	}
+
 	function settingsItem(key, main, sub, title, keywords, level) {
 		return {
 			key: 'settings:' + key,
@@ -150,6 +157,10 @@
 			command('lock', 'Lock screen', 'ti-lock', function () { lock(); }, '', function () { return loggedIn; }),
 			command('logout', 'Log out', 'fa fa-sign-out', function () { logout(); }, 'sign out', function () { return loggedIn; }),
 			command('login', 'Log in', 'fa fa-sign-in', function () { $('.show-login').first().trigger('click'); }, 'sign in register', function () { return !loggedIn; }),
+			styleCommand('light', 'Style: light', 'fa fa-sun-o'),
+			styleCommand('dark', 'Style: dark', 'fa fa-moon-o'),
+			styleCommand('auto', 'Style: follow the device', 'fa fa-adjust'),
+			styleCommand(null, "Style: the site's own", 'fa fa-undo'),
 			settingsItem('tabs', 'tab-editor', 'settings-tab-editor-tabs-anchor', 'Tab Editor: Tabs', 'add tab edit'),
 			settingsItem('categories', 'tab-editor', 'settings-tab-editor-categories-anchor', 'Tab Editor: Categories'),
 			settingsItem('appearance', 'customize', 'settings-customize-appearance-anchor', 'Customize: Appearance', 'theme colours colors logo title css javascript login favicon'),

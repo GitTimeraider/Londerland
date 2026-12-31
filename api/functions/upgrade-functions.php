@@ -155,6 +155,14 @@ trait UpgradeFunctions
 				$this->upgradeToVersion($versionCheck);
 			}
 			// End Upgrade check start for version above
+			// Upgrade check start for version below
+			$versionCheck = '2.2.6';
+			if ($compare->lessThan($oldVer, $versionCheck)) {
+				$updateDB = false;
+				$oldVer = $versionCheck;
+				$this->upgradeToVersion($versionCheck);
+			}
+			// End Upgrade check start for version above
 			if ($updateDB == true) {
 				//return 'Upgraded Needed - Current Version '.$oldVer.' - New Version: '.$versionCheck;
 				// Upgrade database to latest version
@@ -516,6 +524,9 @@ trait UpgradeFunctions
 			case '2.2.5':
 				$this->removeMediaServerLogins();
 				break;
+			case '2.2.6':
+				$this->removePagesAndVisitorStats();
+				break;
 		}
 		$this->setLoggerChannel('Upgrade')->notice('Finished upgrade to version ' . $version);
 		$this->setAPIResponse('success', 'Ran update function for version: ' . $version, 200);
@@ -542,6 +553,24 @@ trait UpgradeFunctions
 			$this->removeConfigItem(array_values($remove));
 		}
 		$this->setLoggerChannel('Upgrade')->info('Removed the Homepage tab and ' . count($remove) . ' homepage settings');
+	}
+
+	// The page editor and the visitor statistics, which were in the develop image for a short while, were removed: drop the
+	// counts, the tabs that showed a page and their settings. The text of the pages stays in the table site_pages.
+	public function removePagesAndVisitorStats()
+	{
+		$this->processQueries([
+			['function' => 'query', 'query' => 'DROP TABLE IF EXISTS `visitor_stats`'],
+			['function' => 'query', 'query' => 'DROP TABLE IF EXISTS `visitor_today`'],
+			['function' => 'query', 'query' => ['DELETE FROM tabs WHERE url LIKE ?', 'api/v2/pages/%/view']],
+		]);
+		$remove = array_values(array_filter(array_keys($this->config), function ($key) {
+			return strpos((string)$key, 'visitorStats') === 0;
+		}));
+		if ($remove) {
+			$this->removeConfigItem($remove);
+		}
+		$this->setLoggerChannel('Upgrade')->info('Removed the page editor and the visitor statistics');
 	}
 
 	// The Chat, Health Checks, Invites, Shuck Stop and Speed Test plugins were removed: drop their settings from

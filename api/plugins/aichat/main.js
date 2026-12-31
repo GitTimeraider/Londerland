@@ -15,6 +15,9 @@
 		models: [],
 		defaultModel: null,
 		prefs: { default_model: null, system_prompt: '', send_on_enter: true, web_tools: true },
+		toolServers: [], // names of the MCP servers this user can use tools of; the Tools button turns them off and on
+		voice: null, // what is being read aloud: { id, stop() }
+		recording: null, // the running dictation: { stop(), cancel() }
 		webTools: false, // admin lets the model use the web by itself; the Web button turns it off and on per user
 		privacyDefault: false, // admin's default for privacy mode; the user's own (prefs.privacy) goes first
 		privacySkip: [], // models that always get the real values
@@ -317,6 +320,18 @@
 			.attr('title', on ? t('The AI may search and read web pages by itself. Click to turn off') : t('The AI does not use the web by itself. Click to turn on'));
 	}
 
+	// The Tools button only shows when there are tool servers (MCP) for this user
+	function updateToolsButton() {
+		const on = state.prefs.mcp_tools !== false;
+		const names = state.toolServers.join(', ');
+		$panel
+			.find('.aichat-toggle-tools')
+			.toggle(state.toolServers.length > 0)
+			.toggleClass('active', on)
+			.attr('aria-pressed', String(on))
+			.attr('title', (on ? t('The AI may use these tools. Click to turn off') : t('The AI does not use these tools. Click to turn on')) + ': ' + names);
+	}
+
 	// Privacy mode of the open chat, or of the new chat that starts with the next message
 	function privacyOn() {
 		if (state.chat) {
@@ -549,10 +564,12 @@
 									<input type="file" class="aichat-file" multiple hidden>` : ''}
 									${searchAvailable() ? `<button type="button" class="aichat-tool-toggle aichat-toggle-search" aria-pressed="false" title="${escapeHtml(t('Search the web before answering'))}"><i class="fa fa-globe"></i><span>${escapeHtml(t('Search'))}</span></button>` : ''}
 									<button type="button" class="aichat-tool-toggle aichat-toggle-web" aria-pressed="true" style="display: none" title="${escapeHtml(t('Let the AI search and read web pages by itself when it needs to'))}"><i class="fa fa-compass"></i><span>${escapeHtml(t('Web'))}</span></button>
+									<button type="button" class="aichat-tool-toggle aichat-toggle-tools" aria-pressed="true" style="display: none"><i class="fa fa-plug"></i><span>${escapeHtml(t('Tools'))}</span></button>
 									${imagesAvailable() ? `<button type="button" class="aichat-tool-toggle aichat-toggle-image" aria-pressed="false" title="${escapeHtml(t('Create an image from your message'))}"><i class="fa fa-image"></i><span>${escapeHtml(t('Image'))}</span></button>` : ''}
 									<button type="button" class="aichat-tool-toggle aichat-toggle-privacy" aria-pressed="false"><i class="fa fa-shield"></i><span>${escapeHtml(t('Privacy'))}</span></button>
 									<span class="aichat-hint"></span>
 								</div>
+								${voiceMode('Input') !== 'off' ? `<button type="button" class="aichat-icon-btn aichat-dictate" title="${escapeHtml(t('Dictate'))}" aria-label="${escapeHtml(t('Dictate'))}" aria-pressed="false"><i class="fa fa-microphone"></i></button>` : ''}
 								<button type="button" class="aichat-send" title="${escapeHtml(t('Send'))}" disabled><i class="fa fa-arrow-up"></i></button>
 							</div>
 						</div>
@@ -654,7 +671,9 @@
 			state.webTools = !!data.webTools;
 			state.privacyDefault = !!(data.privacy && data.privacy.default);
 			state.privacySkip = (data.privacy && data.privacy.skip) || [];
+			state.toolServers = data.toolServers || [];
 			updateWebButton();
+			updateToolsButton();
 			buildModelSelect();
 			updateHint();
 			await refreshChats();
@@ -720,6 +739,8 @@
 	}
 
 	function closeChat() {
+		stopSpeaking();
+		stopDictation(true);
 		$('body').removeClass('aichat-open');
 		fitToScreen();
 		$('.aichat-launcher').attr({ 'aria-expanded': 'false', 'aria-label': t('Open AI Chat') });
@@ -949,6 +970,9 @@
 	// Leaving a chat while it answers (another chat, a new chat): the server keeps writing the answer, and the
 	// chat shows it again when it is opened
 	function detachAnswer() {
+		// also the moment the chat is left: nothing keeps talking or listening
+		stopSpeaking();
+		stopDictation(true);
 		const detached = !!state.controller;
 		if (state.controller) {
 			const controller = state.controller;
@@ -1138,6 +1162,404 @@
 		return `<button type="button" class="aichat-privacy-chip aichat-privacy-view" title="${escapeHtml(t('What the AI sees'))}"><i class="fa fa-shield me-1"></i>${escapeHtml(text)}</button>`;
 	}
 
+	/* ===================== tools (MCP) ===================== */
+
+	const TOOL_STATUS = { done: ['fa-check', 'used'], failed: ['fa-exclamation-triangle', 'failed'], denied: ['fa-ban', 'not allowed'] };
+
+	// Which tools were used for an answer, with what was sent to them
+	function toolsHtml(tools) {
+		if (!tools || !tools.length) {
+			return '';
+		}
+		const rows = tools.map(function (call) {
+			const [icon, label] = TOOL_STATUS[call.status] || TOOL_STATUS.failed;
+			return `<li><i class="fa ${icon} fa-fw" aria-hidden="true"></i> <strong>${escapeHtml(call.server)}</strong>: ${escapeHtml(call.tool)} <span class="aichat-tool-status">(${escapeHtml(t(label))})</span><pre>${escapeHtml(call.arguments)}</pre></li>`;
+		});
+		return `<details class="aichat-tools-used"><summary><i class="fa fa-plug me-1"></i>${escapeHtml(t('Tools'))} (${tools.length})</summary><ul>${rows.join('')}</ul></details>`;
+	}
+
+	// The question whether the AI may use a tool: exactly what will be sent, as plain text
+	function approvalHtml(approval) {
+		if (!approval) {
+			return '';
+		}
+		return `<div class="aichat-approval" role="alertdialog" aria-label="${escapeHtml(t('Allow this tool?'))}" data-approval="${escapeHtml(approval.id)}">
+			<div><i class="fa fa-plug me-2"></i>${escapeHtml(t('The AI wants to use'))} <strong>${escapeHtml(approval.tool)}</strong> ${escapeHtml(t('of'))} <strong>${escapeHtml(approval.server)}</strong>. ${escapeHtml(t('It sends:'))}</div>
+			<pre>${escapeHtml(approval.arguments)}</pre>
+			${approval.shortened ? `<div class="aichat-approval-warning"><i class="fa fa-exclamation-triangle me-1"></i>${escapeHtml(t('Shortened here: more is sent than you see.'))}</div>` : ''}
+			<div class="aichat-approval-buttons">
+				<button type="button" class="btn btn-info btn-sm" data-answer="once">${escapeHtml(t('Allow once'))}</button>
+				<button type="button" class="btn btn-secondary btn-sm" data-answer="all">${escapeHtml(t('Allow for this answer'))}</button>
+				<button type="button" class="btn btn-danger btn-sm" data-answer="no">${escapeHtml(t('Do not allow'))}</button>
+			</div>
+		</div>`;
+	}
+
+	async function answerApproval(element) {
+		const $card = $(element).closest('.aichat-approval');
+		const id = $card.attr('data-approval');
+		const chat = state.chat;
+		if (!chat) {
+			return;
+		}
+		$card.find('button').prop('disabled', true);
+		try {
+			await api('POST', 'chats/' + chat.id + '/approve', { id: id, answer: $(element).attr('data-answer') });
+			if (chat.generating && chat.generating.approval && chat.generating.approval.id === id) {
+				chat.generating.approval = null;
+			}
+			$card.remove();
+		} catch (error) {
+			$card.find('button').prop('disabled', false);
+			notify(error.message);
+		}
+	}
+
+	/* ===================== voice ===================== */
+
+	// off, browser or server, as the admin chose
+	function voiceMode(direction) {
+		const mode = activeInfo.plugins.includes['AICHAT-voice' + direction + '-include'];
+		return mode === 'browser' || mode === 'server' ? mode : 'off';
+	}
+
+	// Nothing can be hidden in sound: in privacy mode the voice server is only used when the admin allows it
+	function voiceServerAllowed() {
+		return !privacyOn() || activeInfo.plugins.includes['AICHAT-voicePrivate-include'] === true;
+	}
+
+	function showSpeaking() {
+		$panel.find('.aichat-speak').each(function () {
+			const on = !!state.voice && String(state.voice.id) === $(this).closest('.aichat-message').attr('data-id');
+			$(this).toggleClass('active', on).attr({ title: on ? t('Stop reading') : t('Read aloud'), 'aria-pressed': String(on) }).find('i').attr('class', on ? 'fa fa-stop' : 'fa fa-volume-up');
+		});
+	}
+
+	function stopSpeaking() {
+		if (state.voice) {
+			const voice = state.voice;
+			state.voice = null;
+			voice.stop();
+			showSpeaking();
+		}
+	}
+
+	function speak(msg) {
+		const again = state.voice && state.voice.id === msg.id;
+		stopSpeaking();
+		if (again) {
+			return;
+		}
+		if (voiceMode('Output') === 'server' && voiceServerAllowed()) {
+			speakByServer(msg);
+		} else {
+			speakByDevice(msg);
+		}
+	}
+
+	async function speakByServer(msg) {
+		const audio = new Audio();
+		const controller = new AbortController();
+		let url = null;
+		const voice = {
+			id: msg.id,
+			stop: function () {
+				controller.abort();
+				audio.pause();
+				if (url) {
+					URL.revokeObjectURL(url);
+				}
+			},
+		};
+		state.voice = voice;
+		showSpeaking();
+		const fetchPart = async function (part) {
+			const response = await fetch(API + 'messages/' + msg.id + '/speech', { method: 'POST', headers: headers(), body: JSON.stringify({ part: part }), credentials: 'same-origin', signal: controller.signal });
+			if (!response.ok || !(response.headers.get('Content-Type') || '').includes('audio/')) {
+				let text = t('Reading aloud failed');
+				try {
+					text = (await response.json()).response.message || text;
+				} catch (e) {
+					// keep the default text
+				}
+				throw new Error(text);
+			}
+			return { blob: await response.blob(), parts: parseInt(response.headers.get('X-Speech-Parts'), 10) || 1 };
+		};
+		try {
+			let next = fetchPart(0);
+			for (let part = 0, parts = 1; part < parts; part++) {
+				const sound = await next;
+				parts = sound.parts;
+				// the next part is made while this one plays
+				next = part + 1 < parts ? fetchPart(part + 1) : null;
+				if (next) {
+					next.catch(function () {});
+				}
+				if (url) {
+					URL.revokeObjectURL(url);
+				}
+				url = URL.createObjectURL(sound.blob);
+				audio.src = url;
+				await new Promise(function (resolve, reject) {
+					audio.onended = resolve;
+					audio.onerror = () => reject(new Error(t('The sound cannot be played')));
+					controller.signal.addEventListener('abort', resolve);
+					audio.play().catch(reject);
+				});
+				if (state.voice !== voice) {
+					return;
+				}
+			}
+		} catch (error) {
+			if (state.voice === voice) {
+				notify(error.message);
+			}
+		}
+		if (state.voice === voice) {
+			stopSpeaking();
+		}
+	}
+
+	// Voices installed on the device only: the others send the text to the browser's maker
+	function deviceVoices() {
+		return new Promise(function (resolve) {
+			const list = () => window.speechSynthesis.getVoices().filter((voice) => voice.localService);
+			if (window.speechSynthesis.getVoices().length) {
+				resolve(list());
+				return;
+			}
+			const done = () => resolve(list());
+			window.speechSynthesis.addEventListener('voiceschanged', done, { once: true });
+			setTimeout(done, 1500);
+		});
+	}
+
+	function speakableText(msg) {
+		const $text = $('<div>').html(renderMarkdown(msg.content));
+		$text.find('.aichat-code, pre, table').remove();
+		$text.find('p, li, h1, h2, h3, h4, h5, h6, blockquote').append('\n');
+		return $text
+			.text()
+			.replace(/\s?\[\d+\]/g, '')
+			.replace(/https?:\/\/([^\s/]+)\S*/g, '$1')
+			.trim();
+	}
+
+	async function speakByDevice(msg) {
+		if (!window.speechSynthesis) {
+			notify(t('This browser cannot read aloud'));
+			return;
+		}
+		const voice = { id: msg.id, stop: () => window.speechSynthesis.cancel() };
+		state.voice = voice;
+		showSpeaking();
+		const voices = await deviceVoices();
+		if (state.voice !== voice) {
+			return;
+		}
+		const language = (navigator.language || 'en').toLowerCase();
+		const chosen = voices.find((v) => v.lang.toLowerCase().replace('_', '-') === language) || voices.find((v) => v.lang.toLowerCase().startsWith(language.slice(0, 2))) || voices.find((v) => v.default) || voices[0];
+		// in short pieces: some browsers stop in the middle of a long text
+		const pieces = (speakableText(msg).match(/[^.!?\n]+[.!?]*|\n/g) || []).map((piece) => piece.trim()).filter(Boolean);
+		if (!chosen || !pieces.length) {
+			notify(chosen ? t('There is nothing to read aloud here') : t('This device has no voices installed. Add one in its speech settings.'));
+			stopSpeaking();
+			return;
+		}
+		pieces.forEach(function (piece, index) {
+			const utterance = new SpeechSynthesisUtterance(piece);
+			utterance.voice = chosen;
+			utterance.lang = chosen.lang;
+			if (index === pieces.length - 1) {
+				utterance.onend = utterance.onerror = function () {
+					if (state.voice === voice) {
+						stopSpeaking();
+					}
+				};
+			}
+			window.speechSynthesis.speak(utterance);
+		});
+	}
+
+	function showDictation(mode) {
+		$panel
+			.find('.aichat-dictate')
+			.toggleClass('recording', mode === 'recording')
+			.prop('disabled', mode === 'busy')
+			.attr({ title: mode === 'recording' ? t('Stop dictating') : t('Dictate'), 'aria-pressed': String(mode === 'recording') })
+			.find('i')
+			.attr('class', mode === 'recording' ? 'fa fa-stop' : mode === 'busy' ? 'fa fa-spinner fa-spin' : 'fa fa-microphone');
+	}
+
+	function addDictated(text) {
+		const $input = $panel.find('.aichat-composer .aichat-input');
+		const before = String($input.val());
+		if (trim(text)) {
+			state.composerClearedAt = 0;
+			$input.val(before + (before && !/\s$/.test(before) ? ' ' : '') + trim(text)).trigger('input');
+		}
+	}
+
+	// Stops listening; what was said is written in the message box, unless it is cancelled
+	function stopDictation(cancel) {
+		if (state.recording) {
+			const recording = state.recording;
+			state.recording = null;
+			(cancel ? recording.cancel : recording.stop)();
+		}
+	}
+
+	function dictate() {
+		if (state.recording) {
+			stopDictation(false);
+			return;
+		}
+		stopSpeaking();
+		if (!window.isSecureContext) {
+			notify(t('The microphone only works when Londerland is opened over https'));
+			return;
+		}
+		if (voiceMode('Input') === 'server') {
+			if (!voiceServerAllowed()) {
+				notify(t('Privacy mode is on for this chat, and nothing can be hidden in sound. Type your question, or turn privacy mode off for this chat.'), 'info');
+				return;
+			}
+			dictateToServer();
+			return;
+		}
+		if (privacyOn()) {
+			notify(t('Privacy mode is on for this chat, and the browser may send the sound to its maker. Type your question, or turn privacy mode off for this chat.'), 'info');
+			return;
+		}
+		dictateToBrowser();
+	}
+
+	function dictateToBrowser() {
+		const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+		if (!Recognition) {
+			notify(t('This browser cannot turn speech into text'));
+			return;
+		}
+		const recognition = new Recognition();
+		recognition.lang = navigator.language || 'en';
+		recognition.continuous = true;
+		recognition.interimResults = false;
+		let cancelled = false;
+		const recording = {
+			stop: () => recognition.stop(),
+			cancel: function () {
+				cancelled = true;
+				recognition.abort();
+			},
+		};
+		recognition.onresult = function (event) {
+			for (let index = event.resultIndex; index < event.results.length && !cancelled; index++) {
+				if (event.results[index].isFinal) {
+					addDictated(event.results[index][0].transcript);
+				}
+			}
+		};
+		recognition.onerror = function (event) {
+			if (!cancelled && event.error !== 'aborted' && event.error !== 'no-speech') {
+				notify(event.error === 'not-allowed' ? t('The browser did not allow the microphone') : t('Dictation failed') + ' (' + event.error + ')');
+			}
+		};
+		recognition.onend = function () {
+			if (state.recording === recording) {
+				state.recording = null;
+			}
+			showDictation(null);
+		};
+		state.recording = recording;
+		recognition.start();
+		showDictation('recording');
+	}
+
+	async function dictateToServer() {
+		if (!navigator.mediaDevices || !window.MediaRecorder) {
+			notify(t('This browser cannot record sound'));
+			return;
+		}
+		const recording = { stop: function () {}, cancel: function () {} };
+		state.recording = recording;
+		let stream;
+		try {
+			stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+		} catch (error) {
+			state.recording = null;
+			notify(t('The browser did not allow the microphone'));
+			return;
+		}
+		const release = () => stream.getTracks().forEach((track) => track.stop());
+		if (state.recording !== recording) {
+			// closed while the browser asked for permission
+			release();
+			return;
+		}
+		const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find((candidate) => MediaRecorder.isTypeSupported(candidate));
+		const recorder = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 48000 } : undefined);
+		const chunks = [];
+		let cancelled = false;
+		// five minutes at most, so a forgotten microphone does not stay on
+		const limit = setTimeout(() => stopDictation(false), 5 * 60 * 1000);
+		recorder.ondataavailable = (event) => chunks.push(event.data);
+		recorder.onstop = async function () {
+			clearTimeout(limit);
+			release();
+			if (state.recording === recording) {
+				state.recording = null;
+			}
+			if (cancelled) {
+				showDictation(null);
+				return;
+			}
+			showDictation('busy');
+			const form = new FormData();
+			form.append('audio', new Blob(chunks, { type: recorder.mimeType }), 'recording');
+			form.append('privacy', String(privacyOn()));
+			if (state.chat) {
+				form.append('chat', state.chat.id);
+			}
+			try {
+				const response = await fetch(API + 'voice/transcribe', { method: 'POST', headers: headers(false), body: form, credentials: 'same-origin' });
+				const json = await response.json();
+				if (!response.ok || json.response.result !== 'success') {
+					throw new Error(json.response.message || t('Dictation failed'));
+				}
+				addDictated(json.response.data.text);
+			} catch (error) {
+				notify(error.message);
+			}
+			showDictation(null);
+		};
+		recording.stop = () => recorder.state !== 'inactive' && recorder.stop();
+		recording.cancel = function () {
+			cancelled = true;
+			recording.stop();
+		};
+		recorder.start();
+		showDictation('recording');
+	}
+
+	/* ===================== branches ===================== */
+
+	// A new chat with everything up to this message; the original stays as it is
+	async function branchChat(msg) {
+		if (!msg || !msg.id || !state.chat) {
+			return;
+		}
+		try {
+			const branch = (await api('POST', 'chats/' + state.chat.id + '/branch', { message: msg.id })).data;
+			await refreshChats();
+			await loadChat(branch.id);
+			notify(t('This is a new chat with everything up to that message. The original is still in the list.'), 'success');
+			$panel.find('.aichat-composer .aichat-input').trigger('focus');
+		} catch (error) {
+			notify(error.message);
+		}
+	}
+
 	function messageHtml(msg, isLast) {
 		const classes = ['aichat-message', msg.role];
 		if (isLast) {
@@ -1161,6 +1583,7 @@
 				body += `<div class="aichat-generated-list">${images.map(generatedImageHtml).join('')}</div>`;
 			}
 			body += sourcesHtml(meta.sources, meta.searches);
+			body += toolsHtml(meta.tools);
 			body += privacyHtml(meta.privacy);
 		} else if (msg.role === 'error') {
 			body += `<div class="aichat-bubble"><i class="fa fa-exclamation-triangle me-2"></i>${escapeHtml(msg.content)}</div>`;
@@ -1170,6 +1593,12 @@
 		const actions = [];
 		if (msg.role !== 'error') {
 			actions.push(`<button type="button" class="aichat-icon-btn aichat-copy" title="${escapeHtml(t('Copy'))}"><i class="fa fa-copy"></i></button>`);
+		}
+		if (msg.role === 'assistant' && msg.id && msg.content && voiceMode('Output') !== 'off') {
+			actions.push(`<button type="button" class="aichat-icon-btn aichat-speak" title="${escapeHtml(t('Read aloud'))}" aria-pressed="false"><i class="fa fa-volume-up"></i></button>`);
+		}
+		if (msg.role !== 'error' && msg.id) {
+			actions.push(`<button type="button" class="aichat-icon-btn aichat-branch" title="${escapeHtml(t('Continue in a new chat from here'))}"><i class="fa fa-code-fork"></i></button>`);
 		}
 		if (msg.role === 'user') {
 			actions.push(`<button type="button" class="aichat-icon-btn aichat-edit" title="${escapeHtml(t('Edit and send again'))}"><i class="fa fa-pencil"></i></button>`);
@@ -1189,6 +1618,7 @@
 			return;
 		}
 		$messages.html(list.map((msg, index) => messageHtml(msg, index === list.length - 1)).join(''));
+		showSpeaking();
 		renderGenerating();
 		scrollToBottom(true);
 	}
@@ -1211,7 +1641,7 @@
 			content: gen.answer,
 			reasoning: gen.reasoning || null,
 			attachments: gen.images || [],
-			meta: { sources: gen.sources || [], notices: gen.notices || [] },
+			meta: { sources: gen.sources || [], notices: gen.notices || [], tools: gen.tools || [] },
 			model: state.chat.model,
 			created: new Date().toISOString(),
 		};
@@ -1222,7 +1652,8 @@
 		} else {
 			$live.find('.aichat-bubble').addClass('aichat-cursor');
 		}
-		const status = gen.status || (gen.answer ? '' : 'Answering...');
+		$live.append(approvalHtml(gen.approval));
+		const status = gen.status || (gen.answer || gen.approval ? '' : 'Answering...');
 		if (status) {
 			$live.prepend(`<div class="aichat-status"><i class="fa fa-spinner fa-spin me-2"></i>${escapeHtml(t(status))}</div>`);
 		}
@@ -1375,6 +1806,8 @@
 	}
 
 	async function send(options = {}) {
+		stopSpeaking();
+		stopDictation(true);
 		if (state.controller || (state.chat && state.chat.generating)) {
 			return;
 		}
@@ -1466,7 +1899,7 @@
 		}
 		$messages.find('.aichat-message').removeClass('last');
 		$messages.find('.aichat-regenerate').remove();
-		const $answer = $(`<div class="aichat-message assistant last"><div class="aichat-status"></div><div class="aichat-notice-slot"></div><div class="aichat-reasoning-slot"></div><div class="aichat-bubble aichat-markdown"><span class="aichat-typing"><span></span><span></span><span></span></span></div><div class="aichat-generated-list"></div><div class="aichat-sources-slot"></div></div>`);
+		const $answer = $(`<div class="aichat-message assistant last"><div class="aichat-status"></div><div class="aichat-notice-slot"></div><div class="aichat-reasoning-slot"></div><div class="aichat-bubble aichat-markdown"><span class="aichat-typing"><span></span><span></span><span></span></span></div><div class="aichat-generated-list"></div><div class="aichat-sources-slot"></div><div class="aichat-tools-slot"></div><div class="aichat-approval-slot"></div></div>`);
 		let $preview = null;
 		let questionStored = false;
 		if (preview) {
@@ -1567,6 +2000,14 @@
 						case 'sources':
 							sources = event.sources;
 							$answer.find('.aichat-sources-slot').html(sourcesHtml(sources, []));
+							break;
+						case 'tools':
+							$answer.find('.aichat-tools-slot').html(toolsHtml(event.tools));
+							break;
+						case 'approval':
+							setStatus('');
+							$answer.find('.aichat-approval-slot').html(approvalHtml(event.approval));
+							scrollToBottom(true);
 							break;
 						case 'image':
 							setStatus('');
@@ -2578,6 +3019,34 @@
 				notify(error.message);
 			}
 			updateWebButton();
+		});
+		$panel.on('click', '.aichat-toggle-tools', async function () {
+			const previous = state.prefs.mcp_tools !== false;
+			state.prefs.mcp_tools = !previous;
+			updateToolsButton();
+			try {
+				state.prefs = (await api('PUT', 'prefs', { mcp_tools: !previous })).data;
+			} catch (error) {
+				state.prefs.mcp_tools = previous;
+				notify(error.message);
+			}
+			updateToolsButton();
+		});
+		$panel.on('click', '.aichat-approval button', function (event) {
+			// only a real click or key press of the user counts, not one made by a script
+			if (event.originalEvent && event.originalEvent.isTrusted) {
+				answerApproval(this);
+			}
+		});
+		$panel.on('click', '.aichat-dictate', dictate);
+		$panel.on('click', '.aichat-speak', function () {
+			const msg = findMessage(this);
+			if (msg && msg.id) {
+				speak(msg);
+			}
+		});
+		$panel.on('click', '.aichat-branch', function () {
+			branchChat(findMessage(this));
 		});
 		$panel.on('click', '.aichat-toggle-privacy', togglePrivacy);
 		$panel.on('click', '.aichat-privacy-view', function (e) {

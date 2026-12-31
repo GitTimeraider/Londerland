@@ -45,6 +45,10 @@ return [
 	'lockScreen' => false,
 	'theme' => 'Londerland',
 	'style' => 'dark',
+	// Light or dark chosen by the visitor (user menu), and the themes for the style the site's own theme is not made for
+	'styleUserChoice' => true,
+	'themeLight' => 'Blue',
+	'themeDark' => 'Londerland',
 	'tautulliURL' => '',
 	'ombiURL' => '',
 	'ombiToken' => '',
